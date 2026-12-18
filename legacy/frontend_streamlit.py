@@ -1,4 +1,4 @@
-"""LawBot Streamlit UI — light, editorial theme with citations and source cards."""
+"""Legal Decode Streamlit UI — light, editorial theme with citations and source cards."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from vector_database import (
 )
 
 st.set_page_config(
-    page_title="LawBot — Grounded Legal Research",
+    page_title="Legal Decode — Grounded Legal Research",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -299,7 +299,7 @@ BRAND_HTML = f"""
 <div class="brand">
     <div class="logo-mark">{LOGO_SVG}</div>
     <div>
-        <div class="brand-name">LawBot</div>
+        <div class="brand-name">Legal Decode</div>
         <div class="brand-tag">Grounded legal research</div>
     </div>
 </div>
@@ -313,7 +313,7 @@ HERO_HTML = f"""
     </div>
     <h1 class="hero-title">Legal answers,<br>anchored to the source.</h1>
     <p class="hero-sub">
-        Upload statutes, judgments or contracts. LawBot retrieves the passages that
+        Upload statutes, judgments or contracts. Legal Decode retrieves the passages that
         matter, answers with numbered citations, and flags anything it cannot verify.
     </p>
 </div>
@@ -347,7 +347,7 @@ EMPTY_HTML = """
 
 DISCLAIMER = (
     '<div class="small-muted" style="margin-top:2rem;padding-top:1rem;'
-    'border-top:1px solid #e7dfd1;">LawBot provides document-grounded information, '
+    'border-top:1px solid #e7dfd1;">Legal Decode provides document-grounded information, '
     "not legal advice. Always verify against the original source.</div>"
 )
 

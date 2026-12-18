@@ -759,7 +759,7 @@ function assistantHead() {
 
     const name = document.createElement('div');
     name.className = 'assistant-name';
-    name.textContent = 'LawBot';
+    name.textContent = 'Legal Decode';
 
     head.append(mark, name);
     return head;
@@ -1510,7 +1510,7 @@ async function init() {
         showLandingView();
     } catch (error) {
         setStatus('Offline');
-        toast(error.message || 'Could not connect to LawBot.', 'error');
+        toast(error.message || 'Could not connect to Legal Decode.', 'error');
         showLandingView();
     }
 }

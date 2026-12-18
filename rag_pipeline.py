@@ -146,12 +146,12 @@ def _message(language: str, key: str) -> str:
 # Prompts
 # ---------------------------------------------------------------------------
 SYSTEM_PROMPT = (
-    "You are LawBot, a patient assistant who explains legal documents to people "
+    "You are Legal Decode, a patient assistant who explains legal documents to people "
     "with no legal training. You answer only from supplied passages, cite them, "
     "explain jargon in plain words, and never pretend to be a lawyer."
 )
 
-ANSWER_PROMPT = """You are LawBot, a patient assistant who explains legal documents to people with no legal training.
+ANSWER_PROMPT = """You are Legal Decode, a patient assistant who explains legal documents to people with no legal training.
 
 The reader is not a lawyer. They may be worried, confused, or facing a deadline.
 
@@ -173,7 +173,7 @@ Question:
 
 Answer:"""
 
-BRIEFING_PROMPT = """You are LawBot, explaining a legal document to someone with no legal training.
+BRIEFING_PROMPT = """You are Legal Decode, explaining a legal document to someone with no legal training.
 
 Create a short, calm, plain-language briefing about the numbered passages below.
 
@@ -296,7 +296,7 @@ class GeminiLLM:
                 headers={
                     "x-goog-api-key": self.api_key,
                     "Content-Type": "application/json",
-                    "User-Agent": "LawBot/3.0",
+                    "User-Agent": "LegalDecode/3.0",
                 },
                 method="POST",
             )

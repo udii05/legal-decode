@@ -1,4 +1,4 @@
-"""LawBot web server — Starlette + Uvicorn, multi-user with login.
+"""Legal Decode web server — Starlette + Uvicorn, multi-user with login.
 
 Routes
 ------

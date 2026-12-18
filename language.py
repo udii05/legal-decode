@@ -1,4 +1,4 @@
-"""Language helpers for LawBot.
+"""Language helpers for Legal Decode.
 
 Supports English, Hindi and Bengali.  Detection is script-based: PDFs in Indian
 languages either use Devanagari (Hindi) or Bengali script, and English uses the
