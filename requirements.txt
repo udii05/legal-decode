@@ -1,0 +1,16 @@
+starlette>=0.37
+uvicorn>=0.30
+python-multipart
+python-dotenv
+langchain>=0.3
+langchain-community>=0.3
+langchain-core>=0.3
+langchain-text-splitters>=0.3
+pdfplumber
+faiss-cpu
+sentence-transformers
+transformers
+torch
+
+# Groq is called over its HTTPS API directly, so no SDK is required.
+# Enable it by setting GROQ_API_KEY in .env.

@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0f766e">
+    <title>LawBot — Understand your legal documents</title>
+    <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/styles.css?v=8">
+</head>
+<body>
+<div class="boot-screen" id="bootScreen">
+    <div class="boot-card">
+        <div class="logo-mark loading-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                 stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v18M7 21h10M5 7h14"/>
+                <path d="M5 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L5 7z"/>
+                <path d="M19 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L19 7z"/>
+            </svg>
+        </div>
+        <div class="boot-title">LawBot</div>
+        <div class="boot-sub">Checking your session…</div>
+        <div class="spinner" aria-hidden="true"></div>
+    </div>
+</div>
+
+<section class="auth-view hidden" id="authView">
+    <div class="auth-shell">
+        <div class="auth-brand">
+            <div class="logo-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                     stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3v18M7 21h10M5 7h14"/>
+                    <path d="M5 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L5 7z"/>
+                    <path d="M19 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L19 7z"/>
+                </svg>
+            </div>
+            <div>
+                <div class="brand-name">LawBot</div>
+                <div class="brand-tag">Legal documents, in plain language</div>
+            </div>
+        </div>
+
+        <div class="notice-banner" role="note">
+            <strong>Important Notice:</strong> This website is currently in its pre-production stage and has not yet been fully validated for production use. We strongly recommend refraining from uploading any sensitive, confidential, or personally identifiable documents at this time.
+        </div>
+
+        <div class="auth-card">
+            <div class="auth-tabs" role="tablist">
+                <button class="auth-tab active" type="button" data-auth-tab="login">Sign in</button>
+                <button class="auth-tab" type="button" data-auth-tab="signup">Create account</button>
+            </div>
+
+            <p class="auth-lead" id="authLead">Welcome back. Sign in to your private document workspace.</p>
+
+            <form class="auth-form" id="loginForm" novalidate>
+                <label class="field">
+                    <span>Email</span>
+                    <input type="email" id="loginEmail" autocomplete="email" placeholder="you@example.com" required>
+                </label>
+                <label class="field">
+                    <span>Password</span>
+                    <input type="password" id="loginPassword" autocomplete="current-password" placeholder="Your password" required>
+                </label>
+                <div class="auth-error hidden" id="loginError" role="alert"></div>
+                <button class="btn btn-primary auth-submit" type="submit" id="loginSubmit">Sign in</button>
+            </form>
+
+            <form class="auth-form hidden" id="signupForm" novalidate>
+                <label class="field">
+                    <span>Email</span>
+                    <input type="email" id="signupEmail" autocomplete="email" placeholder="you@example.com" required>
+                </label>
+                <label class="field">
+                    <span>Password</span>
+                    <input type="password" id="signupPassword" autocomplete="new-password"
+                           placeholder="At least 8 characters" required>
+                </label>
+                <label class="field">
+                    <span>Answer language</span>
+                    <select class="lang-select" id="signupLanguage">
+                        <option value="en">English</option>
+                        <option value="hi">हिंदी</option>
+                        <option value="bn">বাংলা</option>
+                    </select>
+                </label>
+                <label class="check-row">
+                    <input type="checkbox" id="signupConsent">
+                    <span>I understand this is a pre-production demo and I will not upload sensitive, confidential, or personally identifiable documents.</span>
+                </label>
+                <div class="auth-error hidden" id="signupError" role="alert"></div>
+                <button class="btn btn-primary auth-submit" type="submit" id="signupSubmit">Create account</button>
+            </form>
+
+            <p class="auth-footnote">LawBot explains documents. It is not a lawyer and does not give legal advice.</p>
+        </div>
+
+        <div class="auth-disclaimer">Document-grounded information, not legal advice.</div>
+    </div>
+</section>
+
+<div class="app-shell landing hidden" id="appShell">
+    <aside class="sidebar" id="sidebar" aria-label="Document library">
+        <div class="brand">
+            <div class="logo-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                     stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3v18M7 21h10M5 7h14"/>
+                    <path d="M5 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L5 7z"/>
+                    <path d="M19 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L19 7z"/>
+                </svg>
+            </div>
+            <div>
+                <div class="brand-name">LawBot</div>
+                <div class="brand-tag">Plain-language legal help</div>
+            </div>
+        </div>
+
+        <div class="backend" id="backendBadge" title="Active language model backend">
+            <span class="dot"></span>
+            <span id="backendLabel">Connecting…</span>
+        </div>
+
+        <label class="field compact">
+            <span>Answer language</span>
+            <select class="lang-select" id="langSelectSidebar" aria-label="Answer language">
+                <option value="en">English</option>
+                <option value="hi">हिंदी</option>
+                <option value="bn">বাংলা</option>
+            </select>
+        </label>
+
+        <section class="sidebar-section">
+            <div class="section-label">Document library</div>
+            <label class="upload-zone" id="uploadZone">
+                <input type="file" id="fileInput" accept="application/pdf,.pdf" multiple hidden>
+                <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 16V4m0 0L7 9m5-5 5 5"/>
+                    <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>
+                </svg>
+                <span class="upload-title">Add PDF documents</span>
+                <span class="upload-hint">Drop files here or click to browse</span>
+            </label>
+            <div id="uploadProgress" class="upload-progress hidden" role="status"></div>
+        </section>
+
+        <section class="sidebar-section docs-section">
+            <div class="section-head">
+                <span class="section-label">Search within</span>
+                <button id="selectAll" class="text-btn" type="button">All</button>
+            </div>
+            <div id="documentList" class="document-list">
+                <div class="doc-empty">No documents yet. Add a PDF to get started.</div>
+            </div>
+            <div id="docStats" class="small-muted"></div>
+        </section>
+
+        <div class="sidebar-footer">
+            <div class="account-row">
+                <span class="user-email" id="sidebarEmail">Signed in</span>
+                <button class="text-btn logout-btn" type="button">Sign out</button>
+            </div>
+            <div class="small-muted">Hybrid retrieval · citation checks · multilingual</div>
+        </div>
+    </aside>
+
+    <button class="sidebar-backdrop" id="sidebarBackdrop" type="button" aria-label="Close library"></button>
+
+    <main class="main" id="main">
+        <section class="landing-view" id="landingView">
+            <header class="landing-topbar">
+                <div class="brand">
+                    <div class="logo-mark" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                             stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 3v18M7 21h10M5 7h14"/>
+                            <path d="M5 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L5 7z"/>
+                            <path d="M19 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L19 7z"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="brand-name">LawBot</div>
+                        <div class="brand-tag">Legal documents, in plain language</div>
+                    </div>
+                </div>
+                <div class="top-actions">
+                    <label class="field compact">
+                        <span>Answer language</span>
+                        <select class="lang-select" id="langSelectLanding" aria-label="Answer language">
+                            <option value="en">English</option>
+                            <option value="hi">हिंदी</option>
+                            <option value="bn">বাংলা</option>
+                        </select>
+                    </label>
+                    <span class="user-chip" id="landingEmail">Signed in</span>
+                    <button class="text-btn logout-btn" type="button">Sign out</button>
+                    <button class="btn btn-primary" id="topContinue" type="button">
+                        Open workspace
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M5 12h14m-6-6 6 6-6 6"/>
+                        </svg>
+                    </button>
+                </div>
+            </header>
+
+            <div class="landing-page">
+                <div class="notice-banner compact" role="note">
+                    <strong>Important Notice:</strong> This website is currently in its pre-production stage and has not yet been fully validated for production use. We strongly recommend refraining from uploading any sensitive, confidential, or personally identifiable documents at this time.
+                </div>
+
+                <section class="hero">
+                    <div class="hero-copy-card">
+                        <div class="eyebrow">Understand before you sign</div>
+                        <h1>Legal documents,<br><span>explained like a person.</span></h1>
+                        <p class="hero-copy">Upload a contract, notice or agreement. LawBot gives you a plain-language
+                            briefing, answers your questions in English, हिंदी or বাংলা, and cites the exact passage
+                            behind every point.</p>
+                        <div class="hero-actions">
+                            <button class="btn btn-primary" id="startResearchBtn" type="button">
+                                Understand my document
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M5 12h14m-6-6 6 6-6 6"/>
+                                </svg>
+                            </button>
+                            <button class="btn btn-secondary" id="addDocumentsBtn" type="button">Add your documents</button>
+                        </div>
+                        <div class="trust-line">
+                            <span>Plain-language briefing first</span><i class="tiny-dot"></i>
+                            <span>Answers in 3 languages</span><i class="tiny-dot"></i>
+                            <span>Citations you can check</span>
+                        </div>
+                    </div>
+
+                    <div class="upload-card">
+                        <div class="upload-card-head">
+                            <strong>Upload a legal document</strong>
+                            <span class="subtle-label">01 / Upload</span>
+                        </div>
+                        <label class="drop-zone" id="landingUpload" for="landingFileInput">
+                            <input type="file" id="landingFileInput" accept="application/pdf,.pdf" multiple hidden>
+                            <div>
+                                <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                     stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 16V3m0 0L7 8m5-5 5 5M4 15v5h16v-5"/>
+                                </svg>
+                                <div class="upload-title">Drop your PDFs here</div>
+                                <div class="upload-sub">or <b>browse files</b> &middot; PDF only &middot; up to 50 MB</div>
+                            </div>
+                        </label>
+                        <div class="upload-card-bottom">
+                            <span class="secure-note">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 3 4.5 6v5.5c0 4.7 3.2 7.9 7.5 9.5 4.3-1.6 7.5-4.8 7.5-9.5V6L12 3Z"/>
+                                    <path d="m9 12 2 2 4-4"/>
+                                </svg>
+                                Files stay in your own account
+                            </span>
+                            <span id="fileCount">0 documents ready</span>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="proof-section">
+                    <div class="proof-copy">
+                        <div class="eyebrow">What you get first</div>
+                        <h2>A briefing before the questions.</h2>
+                        <p>After upload, LawBot explains what the document is, what it asks of you, what money is
+                            involved, which dates matter, and what to watch out for — with every point tied to a passage.</p>
+                    </div>
+                    <div class="demo" aria-label="Example answer">
+                        <div class="demo-q">
+                            <span class="subtle-label">You asked</span>
+                            <b>What counts as a deficiency in service?</b>
+                        </div>
+                        <div class="demo-a">
+                            A deficiency covers any fault, imperfection or shortcoming in the quality or manner
+                            of performance a consumer can expect<button class="dcite act" type="button" data-quote="0">1</button>.
+                            A consumer may file a complaint before the District Commission for redressal<button class="dcite" type="button" data-quote="1">2</button>.
+                        </div>
+                        <div class="quote">
+                            <p id="qText"></p>
+                            <small id="qSrc"></small>
+                        </div>
+                        <div class="demo-flag">
+                            <i class="dot"></i>
+                            <span><b>Not found in the document:</b> state-specific filing fees or limitation periods.</span>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="library-section hidden" id="landingLibrary">
+                    <div class="library-head">
+                        <div>
+                            <div class="eyebrow">Your library</div>
+                            <h2>Pick up where you left off.</h2>
+                        </div>
+                        <p id="libraryHint">Select documents in your workspace to search them.</p>
+                    </div>
+                    <div class="library-grid" id="landingFiles"></div>
+                    <div class="library-bottom">
+                        <span id="libraryStats"></span>
+                        <button class="text-btn" id="viewLibraryBtn" type="button">View document library</button>
+                    </div>
+                </section>
+
+                <section class="steps-panel">
+                    <div class="step">
+                        <span class="step-num">01</span>
+                        <div>
+                            <strong>Upload your document</strong>
+                            <p>Agreements, notices, policies or any legal PDF you need to understand.</p>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <span class="step-num">02</span>
+                        <div>
+                            <strong>Read the briefing</strong>
+                            <p>Key points, money, deadlines and risks — explained without jargon.</p>
+                        </div>
+                    </div>
+                    <div class="step">
+                        <span class="step-num">03</span>
+                        <div>
+                            <strong>Ask in your language</strong>
+                            <p>Follow numbered citations back to the exact passage and page.</p>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <div class="landing-foot">Document-grounded information, not legal advice.</div>
+        </section>
+
+        <section class="chat-view hidden" id="chatView">
+            <header class="topbar">
+                <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Open document library">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                         stroke-linecap="round" aria-hidden="true">
+                        <path d="M4 7h16M4 12h16M4 17h16"/>
+                    </svg>
+                </button>
+                <div class="topbar-title">Document workspace</div>
+                <div class="topbar-right">
+                    <select class="lang-select small" id="langSelectChat" aria-label="Answer language">
+                        <option value="en">English</option>
+                        <option value="hi">हिंदी</option>
+                        <option value="bn">বাংলা</option>
+                    </select>
+                    <div class="status-pill" id="statusPill"><span class="dot"></span><span id="statusLabel">Ready</span></div>
+                </div>
+            </header>
+
+            <div class="main-inner">
+                <section class="doc-bar" id="docBar" aria-label="Your documents">
+                    <div class="doc-bar-top">
+                        <span class="section-label">Your documents</span>
+                        <div class="doc-bar-actions">
+                            <button id="briefingBtn" class="text-btn" type="button">Refresh briefing</button>
+                            <span class="bar-sep" aria-hidden="true"></span>
+                            <button id="selectAllChips" class="text-btn" type="button">None</button>
+                        </div>
+                    </div>
+                    <div class="doc-chips" id="docChips"></div>
+                    <div class="doc-bar-hint">Click a document to include or exclude it from search and briefings.</div>
+                </section>
+
+                <section class="chat" aria-label="Conversation">
+                    <div class="empty-state" id="emptyState">
+                        <div class="empty-heading">Your briefing appears here.</div>
+                        <p class="empty-copy">Upload a document to get a plain-language summary first. Then ask anything:
+                            every answer cites the passages it relies on.</p>
+                        <div class="quick-prompts" id="quickPrompts">
+                            <button type="button" data-prompt="What does this document mean for me in simple words?">What does this mean for me?</button>
+                            <button type="button" data-prompt="What do I need to do, and by when?">What should I do next?</button>
+                            <button type="button" data-prompt="What are the risks or penalties I should watch out for?">What are the risks?</button>
+                        </div>
+                    </div>
+                    <div class="messages" id="messages" aria-live="polite"></div>
+                </section>
+
+                <footer class="composer-wrap">
+                    <form class="composer" id="askForm">
+                        <textarea id="questionInput" rows="1" maxlength="2000"
+                                  placeholder="Ask about the selected documents…"
+                                  aria-label="Ask a question about the selected documents" disabled></textarea>
+                        <button type="submit" class="send-btn" id="sendBtn" disabled aria-label="Send question">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M4 12h15m0 0-6-6m6 6-6 6"/>
+                            </svg>
+                        </button>
+                    </form>
+                    <div class="composer-meta">
+                        <span id="composerHint">Select at least one document to begin.</span>
+                        <span class="disclaimer">Document-grounded information, not legal advice.</span>
+                    </div>
+                </footer>
+            </div>
+        </section>
+    </main>
+</div>
+
+<div class="loading-overlay hidden" id="loadingOverlay" role="status" aria-live="polite">
+    <div class="loading-card">
+        <div class="logo-mark loading-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                 stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v18M7 21h10M5 7h14"/>
+                <path d="M5 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L5 7z"/>
+                <path d="M19 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L19 7z"/>
+            </svg>
+        </div>
+        <div class="spinner" aria-hidden="true"></div>
+        <div class="loading-title" id="loadingTitle">Reading your document…</div>
+        <div class="loading-sub" id="loadingSub">Extracting text, creating chunks and building the index.</div>
+        <div class="loading-track"><div class="loading-bar"></div></div>
+    </div>
+</div>
+
+<div class="toast-stack" id="toastStack" aria-live="polite"></div>
+<noscript>
+    <div class="noscript">LawBot needs JavaScript enabled to run.</div>
+</noscript>
+<script src="/static/app.js?v=8" defer></script>
+</body>
+</html>

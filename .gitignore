@@ -1,0 +1,9 @@
+venv/
+.venv
+__pycache__/
+.env
+data/
+pdfs/
+vectorstore/
+*.faiss
+*.db
