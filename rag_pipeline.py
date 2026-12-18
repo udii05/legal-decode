@@ -1,9 +1,9 @@
 """Hybrid retrieval, plain-language prompting, verification and briefings.
 
-Retrieval fuses FAISS vector search (multilingual embeddings) with a
-dependency-free BM25 index using Reciprocal Rank Fusion, then optionally
-reranks with a cross-encoder (disabled by default because the common rerankers
-are English-only).
+Retrieval fuses multilingual vector similarity (Gemini embeddings, cosine over
+the stored chunk vectors) with a dependency-free BM25 index using Reciprocal
+Rank Fusion.  One LLM call (Google Gemini over HTTPS) produces the answer or
+briefing, so the deployment needs no local models, GPU or torch.
 
 Answers are written for readers with no legal training, must cite numbered
 passages, and are checked after generation.  When the answer language differs
@@ -23,48 +23,43 @@ import urllib.error
 import urllib.request
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from dotenv import load_dotenv
 
-load_dotenv()
+_BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(_BASE_DIR / ".env.local")
+load_dotenv(_BASE_DIR / ".env")
 
-from langchain_core.documents import Document
-
-from language import (
+from language import (  # noqa: E402
     DEFAULT_LANGUAGE,
     detect_language,
     dominant_script,
     language_name,
     normalize_language,
 )
-from vector_database import (
-    DocumentNotFoundError,
-    get_chunks_path,
+from vector_database import (  # noqa: E402
+    Document,
+    EmbeddingUnavailableError,
+    get_embedding_model,
     list_documents,
+    load_chunk_records,
     load_chunks,
-    load_vector_store,
 )
 
-DEFAULT_TOP_K = int(os.getenv("LAWBOT_TOP_K", "6"))
-FETCH_K = int(os.getenv("LAWBOT_FETCH_K", "20"))
-RERANK_CANDIDATES = int(os.getenv("LAWBOT_RERANK_CANDIDATES", "12"))
-RERANK_MODEL_NAME = os.getenv(
-    "LAWBOT_RERANK_MODEL",
-    "cross-encoder/ms-marco-MiniLM-L-6-v2",
-)
+DEFAULT_TOP_K = int(os.getenv("LEGAL_DECODE_TOP_K", "6"))
+FETCH_K = int(os.getenv("LEGAL_DECODE_FETCH_K", "20"))
 RRF_K = 60
-MAX_CONTEXT_CHARS = int(os.getenv("LAWBOT_MAX_CONTEXT_CHARS", "12000"))
-BRIEF_MAX_CHARS = int(os.getenv("LAWBOT_BRIEF_MAX_CHARS", "24000"))
-MAX_NEW_TOKENS = int(os.getenv("LAWBOT_MAX_NEW_TOKENS", "700"))
-BRIEF_MAX_NEW_TOKENS = int(os.getenv("LAWBOT_BRIEF_MAX_NEW_TOKENS", "1400"))
+MAX_CONTEXT_CHARS = int(os.getenv("LEGAL_DECODE_MAX_CONTEXT_CHARS", "12000"))
+BRIEF_MAX_CHARS = int(os.getenv("LEGAL_DECODE_BRIEF_MAX_CHARS", "24000"))
+MAX_NEW_TOKENS = int(os.getenv("LEGAL_DECODE_MAX_NEW_TOKENS", "700"))
+BRIEF_MAX_NEW_TOKENS = int(os.getenv("LEGAL_DECODE_BRIEF_MAX_NEW_TOKENS", "1400"))
 
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.getenv("LAWBOT_OLLAMA_MODEL", "llama3.2")
-GROQ_MODEL = os.getenv("LAWBOT_GROQ_MODEL", "llama-3.3-70b-versatile")
-GROQ_URL = os.getenv("LAWBOT_GROQ_URL", "https://api.groq.com/openai/v1/chat/completions")
-HF_MODEL = os.getenv("LAWBOT_HF_MODEL", "Qwen/Qwen2.5-0.5B-Instruct")
-BACKEND = os.getenv("LAWBOT_BACKEND", "auto").strip().lower()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_API_BASE = os.getenv(
+    "GEMINI_API_BASE", "https://generativelanguage.googleapis.com/v1beta"
+).rstrip("/")
 
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "been", "by", "for", "from",
@@ -255,46 +250,17 @@ class AnswerResult:
 
 
 # ---------------------------------------------------------------------------
-# Backend selection
+# Backend selection (Google Gemini over REST; no SDK)
 # ---------------------------------------------------------------------------
-_ollama_cache: tuple[float, bool] | None = None
 _llm: Any = None
 _backend_label: str | None = None
-_reranker: Any = None
-_reranker_failed = False
-_bm25_cache: dict[tuple[str, tuple[str, ...]], tuple[tuple[Any, ...], "_BM25"]] = {}
-
-
-def _ollama_available(timeout: float = 0.7) -> bool:
-    global _ollama_cache
-    now = time.time()
-    if _ollama_cache and now - _ollama_cache[0] < 30:
-        return _ollama_cache[1]
-    try:
-        with urllib.request.urlopen(f"{OLLAMA_BASE_URL}/api/tags", timeout=timeout):
-            available = True
-    except Exception:
-        available = False
-    _ollama_cache = (now, available)
-    return available
 
 
 def _detect_backend() -> tuple[str, str]:
     """Return ``(kind, label)`` without loading any model."""
-    forced = BACKEND if BACKEND in {"auto", "ollama", "groq", "hf"} else "auto"
-
-    if forced in {"auto", "groq"} and os.getenv("GROQ_API_KEY"):
-        return "groq", f"Groq · {GROQ_MODEL}"
-    if forced == "groq":
-        return "groq-unavailable", "Groq · API key missing"
-
-    if forced in {"auto", "ollama"}:
-        if _ollama_available():
-            return "ollama", f"Ollama · {OLLAMA_MODEL}"
-        if forced == "ollama":
-            return "ollama-unavailable", "Ollama · not reachable"
-
-    return "hf", f"Built-in · {HF_MODEL.split('/')[-1]}"
+    if os.getenv("GEMINI_API_KEY", "").strip():
+        return "gemini", f"Gemini · {GEMINI_MODEL}"
+    return "gemini-unavailable", "Gemini · API key missing"
 
 
 def describe_backend() -> tuple[str, str]:
@@ -306,121 +272,108 @@ def get_backend_label() -> str:
     return _backend_label or _detect_backend()[1]
 
 
-class GroqLLM:
-    """Minimal Groq chat-completions client (no extra dependency)."""
+class GeminiLLM:
+    """Minimal Gemini generateContent client (stdlib urllib, no SDK)."""
 
-    def __init__(self, api_key: str, model: str):
+    def __init__(self, api_key: str, model: str = GEMINI_MODEL):
         self.api_key = api_key
         self.model = model
 
     def invoke(self, prompt: str, max_tokens: int | None = None) -> str:
         body = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            "temperature": 0.1,
-            "max_tokens": max_tokens or MAX_NEW_TOKENS,
-        }
-        request = urllib.request.Request(
-            GROQ_URL,
-            data=json.dumps(body).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-                "User-Agent": "LawBot/2.0",
+            "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.1,
+                "maxOutputTokens": int(max_tokens or MAX_NEW_TOKENS),
             },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=90) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = ""
-            try:
-                detail = exc.read().decode("utf-8")[:300]
-            except Exception:
-                detail = ""
-            raise LLMUnavailableError(
-                f"Groq rejected the request (HTTP {exc.code}). "
-                "Check GROQ_API_KEY and the model name. "
-                f"{detail}".strip()
-            ) from exc
-        except Exception as exc:
-            raise LLMUnavailableError(
-                "Could not reach the Groq API. Check the server's network "
-                "connection and try again."
-            ) from exc
-        try:
-            return str(payload["choices"][0]["message"]["content"]).strip()
-        except (KeyError, IndexError, TypeError) as exc:
-            raise LLMUnavailableError("Groq returned an unexpected response.") from exc
-
-
-def _build_hf_llm() -> Any:
-    """Small instruction-tuned local model used when Ollama is unavailable."""
-    try:
-        from transformers import AutoTokenizer, pipeline
-        from langchain_core.language_models.llms import LLM
-    except ImportError as exc:  # pragma: no cover - dependency guard
-        raise LLMUnavailableError(
-            "No LLM backend is available. Start Ollama (`ollama serve`) or "
-            "install `transformers` and `torch`."
-        ) from exc
-
-    max_new_tokens = int(os.getenv("LAWBOT_HF_MAX_NEW_TOKENS", "512"))
-    try:
-        tokenizer = AutoTokenizer.from_pretrained(HF_MODEL)
-        generator = pipeline(
-            "text-generation",
-            model=HF_MODEL,
-            tokenizer=tokenizer,
-            device="cpu",
-        )
-    except Exception as exc:  # pragma: no cover - download/runtime failure
-        raise LLMUnavailableError(
-            f"Could not load the built-in model {HF_MODEL!r}. Start Ollama "
-            "(`ollama serve`) or check your network connection."
-        ) from exc
-
-    class _LocalInstructLLM(LLM):
-        @property
-        def _llm_type(self) -> str:
-            return "lawbot-local-instruct"
-
-        def _call(
-            self,
-            prompt: str,
-            stop: list[str] | None = None,
-            run_manager: Any = None,
-            **kwargs: Any,
-        ) -> str:
-            messages = [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ]
-            try:
-                text = tokenizer.apply_chat_template(
-                    messages,
-                    tokenize=False,
-                    add_generation_prompt=True,
-                )
-            except Exception:
-                text = prompt
-            output = generator(
-                text,
-                max_new_tokens=max_new_tokens,
-                do_sample=False,
-                return_full_text=False,
-                pad_token_id=tokenizer.eos_token_id,
+        }
+        payload: dict[str, Any] | None = None
+        for attempt in range(3):
+            request = urllib.request.Request(
+                f"{GEMINI_API_BASE}/models/{self.model}:generateContent",
+                data=json.dumps(body).encode("utf-8"),
+                headers={
+                    "x-goog-api-key": self.api_key,
+                    "Content-Type": "application/json",
+                    "User-Agent": "LawBot/3.0",
+                },
+                method="POST",
             )
-            generated = output[0]["generated_text"]
-            if isinstance(generated, list):
-                generated = generated[-1].get("content", "") if generated else ""
-            return str(generated).strip()
-
-    return _LocalInstructLLM()
+            try:
+                with urllib.request.urlopen(request, timeout=90) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                break
+            except urllib.error.HTTPError as exc:
+                detail = ""
+                try:
+                    detail = exc.read().decode("utf-8", errors="replace")[:300]
+                except Exception:
+                    detail = ""
+                if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                if exc.code == 429:
+                    message = (
+                        "Gemini rate limit reached. Wait a moment and try again, "
+                        "or check the quota for this API key."
+                    )
+                elif exc.code in {400, 401, 403}:
+                    message = (
+                        f"Gemini rejected the request (HTTP {exc.code}). Check "
+                        f"GEMINI_API_KEY and the model name ({self.model}). {detail}"
+                    )
+                elif exc.code == 404:
+                    message = (
+                        f"The Gemini model {self.model!r} is not available for this "
+                        f"API key. Set GEMINI_MODEL to an available model. {detail}"
+                    )
+                else:
+                    message = (
+                        f"Gemini could not generate an answer (HTTP {exc.code}). "
+                        "Try again in a moment."
+                    )
+                raise LLMUnavailableError(message.strip()) from exc
+            except Exception as exc:
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                raise LLMUnavailableError(
+                    "Could not reach the Gemini API. Check the server's network "
+                    "connection and try again."
+                ) from exc
+        if not isinstance(payload, dict):
+            raise LLMUnavailableError("Gemini returned an unexpected response.")
+        try:
+            candidates = payload.get("candidates") or []
+            if not candidates:
+                feedback = payload.get("promptFeedback") or {}
+                reason = feedback.get("blockReason") or "no candidates"
+                raise LLMUnavailableError(
+                    f"Gemini returned no answer ({reason}). Try rephrasing the "
+                    "question."
+                )
+            candidate = candidates[0]
+            parts = (candidate.get("content") or {}).get("parts") or []
+            texts = [
+                str(part.get("text", ""))
+                for part in parts
+                if isinstance(part, dict)
+                and part.get("text")
+                and not part.get("thought")
+            ]
+            answer = "".join(texts).strip()
+            if not answer:
+                finish = candidate.get("finishReason") or "empty response"
+                raise LLMUnavailableError(
+                    f"Gemini returned an empty answer ({finish}). Try again or "
+                    "ask a shorter question."
+                )
+            return answer
+        except LLMUnavailableError:
+            raise
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LLMUnavailableError("Gemini returned an unexpected response.") from exc
 
 
 def get_llm() -> Any:
@@ -431,37 +384,19 @@ def get_llm() -> Any:
 
     kind, label = _detect_backend()
     _backend_label = label
-
-    if kind == "groq":
-        _llm = GroqLLM(os.environ["GROQ_API_KEY"], GROQ_MODEL)
-    elif kind == "ollama":
-        from langchain_community.llms import Ollama
-
-        _llm = Ollama(
-            base_url=OLLAMA_BASE_URL,
-            model=OLLAMA_MODEL,
-            temperature=0.1,
-            system=SYSTEM_PROMPT,
-            num_ctx=int(os.getenv("LAWBOT_OLLAMA_CONTEXT", "8192")),
-            num_predict=int(os.getenv("LAWBOT_MAX_NEW_TOKENS", "700")),
-            keep_alive="10m",
-        )
-    elif kind == "hf":
-        _llm = _build_hf_llm()
-    else:
+    if kind != "gemini":
         raise LLMUnavailableError(
-            f"{label}. Start Ollama with `ollama serve`, or set GROQ_API_KEY, "
-            "or set LAWBOT_BACKEND=hf."
+            "No language model is configured. Set GEMINI_API_KEY in the "
+            "project environment."
         )
+    _llm = GeminiLLM(os.environ["GEMINI_API_KEY"].strip(), GEMINI_MODEL)
     return _llm
 
 
 def _generate(prompt: str, max_tokens: int | None = None) -> str:
     llm = get_llm()
     try:
-        if isinstance(llm, GroqLLM):
-            return llm.invoke(prompt, max_tokens=max_tokens)
-        return str(llm.invoke(prompt))
+        return str(llm.invoke(prompt, max_tokens=max_tokens))
     except LLMUnavailableError:
         raise
     except Exception as exc:
@@ -621,38 +556,9 @@ class _BM25:
         return [self.documents[index] for _, index in scores[:limit]]
 
 
-def _bm25_version(user_id: str, doc_ids: Sequence[str]) -> tuple[Any, ...]:
-    version: list[Any] = []
-    for doc_id in sorted(doc_ids):
-        path = get_chunks_path(user_id, doc_id)
-        try:
-            stat = path.stat()
-        except OSError:
-            version.append((doc_id, 0, 0))
-            continue
-        version.append((doc_id, stat.st_mtime_ns, stat.st_size))
-    return tuple(version)
-
-
-def _get_bm25(user_id: str, doc_ids: Sequence[str]) -> _BM25 | None:
-    key = (user_id, tuple(sorted(doc_ids)))
-    version = _bm25_version(user_id, key[1])
-    cached = _bm25_cache.get(key)
-    if cached and cached[0] == version:
-        return cached[1]
-
-    chunks: list[Document] = []
-    for doc_id in key[1]:
-        chunks.extend(load_chunks(user_id, doc_id))
-    if not chunks:
-        return None
-    index = _BM25(chunks)
-    _bm25_cache[key] = (version, index)
-    return index
-
-
 def invalidate_caches() -> None:
-    _bm25_cache.clear()
+    """Hook kept for callers; retrieval reads fresh state from the store."""
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -666,41 +572,22 @@ def _chunk_key(document: Document) -> str:
     )
 
 
-def _get_reranker() -> Any:
-    global _reranker, _reranker_failed
-    if _reranker is not None or _reranker_failed:
-        return _reranker
-    if os.getenv("LAWBOT_RERANK", "0").strip().lower() in {"0", "false", "off", "no", ""}:
-        _reranker_failed = True
-        return None
-    try:
-        from sentence_transformers import CrossEncoder
-
-        _reranker = CrossEncoder(RERANK_MODEL_NAME)
-    except Exception:
-        _reranker_failed = True
-    return _reranker
-
-
-def _rerank(query: str, documents: list[Document]) -> list[Document]:
-    model = _get_reranker()
-    if model is None or len(documents) < 2:
-        return documents
-    try:
-        scores = model.predict(
-            [(query, document.page_content) for document in documents],
-            show_progress_bar=False,
-        )
-    except Exception:
-        return documents
-    ranked = sorted(
-        zip(scores, documents),
-        key=lambda item: float(item[0]),
-        reverse=True,
-    )
-    for score, document in ranked:
-        document.metadata["rerank_score"] = float(score)
-    return [document for _, document in ranked]
+def _cosine(first: Sequence[float], second: Sequence[float]) -> float:
+    if not first or not second:
+        return 0.0
+    size = min(len(first), len(second))
+    dot = 0.0
+    norm_first = 0.0
+    norm_second = 0.0
+    for index in range(size):
+        a = float(first[index])
+        b = float(second[index])
+        dot += a * b
+        norm_first += a * a
+        norm_second += b * b
+    if not norm_first or not norm_second:
+        return 0.0
+    return dot / math.sqrt(norm_first * norm_second)
 
 
 def _selected_doc_ids(user_id: str, doc_ids: Iterable[str] | None) -> list[str]:
@@ -717,7 +604,7 @@ def retrieve_docs(
     doc_ids: Iterable[str] | None = None,
     k: int = DEFAULT_TOP_K,
 ) -> list[Document]:
-    """Retrieve the best passages using vector + BM25 fusion (and reranking)."""
+    """Retrieve the best passages using vector + BM25 fusion."""
     query = (query or "").strip()
     if not query:
         raise ValueError("Please enter a question.")
@@ -727,26 +614,63 @@ def retrieve_docs(
     if not selected:
         raise ValueError("Upload and select at least one PDF first.")
 
-    pool: dict[str, Document] = {}
-    vector_ranking: list[Document] = []
+    records_by_doc: dict[str, list[dict[str, Any]]] = {}
+    all_documents: list[Document] = []
     for doc_id in selected:
-        try:
-            store = load_vector_store(user_id, doc_id)
-            hits = store.similarity_search_with_score(retrieval_query, k=FETCH_K)
-        except (DocumentNotFoundError, ValueError, OSError):
-            continue
-        for document, _distance in hits:
-            key = _chunk_key(document)
-            pool.setdefault(key, document)
-            vector_ranking.append(pool[key])
+        records = load_chunk_records(user_id, doc_id)
+        records_by_doc[doc_id] = records
+        for record in records:
+            all_documents.append(
+                Document(
+                    page_content=record["page_content"],
+                    metadata=dict(record.get("metadata") or {}),
+                )
+            )
+    if not all_documents:
+        return []
 
+    # Dense ranking: cosine similarity between the query vector and each
+    # chunk's stored embedding (top FETCH_K per document, then merged).
+    vector_ranking: list[Document] = []
+    query_vector: list[float] | None = None
+    try:
+        query_vector = get_embedding_model().embed_query(retrieval_query)
+    except EmbeddingUnavailableError:
+        query_vector = None
+
+    if query_vector:
+        scored: list[tuple[float, Document]] = []
+        for doc_id in selected:
+            per_doc: list[tuple[float, Document]] = []
+            for record in records_by_doc[doc_id]:
+                embedding = record.get("embedding") or []
+                if not embedding:
+                    continue
+                document = Document(
+                    page_content=record["page_content"],
+                    metadata=dict(record.get("metadata") or {}),
+                )
+                per_doc.append((_cosine(query_vector, embedding), document))
+            per_doc.sort(key=lambda item: item[0], reverse=True)
+            scored.extend(per_doc[:FETCH_K])
+        scored.sort(key=lambda item: item[0], reverse=True)
+        for score, document in scored[:FETCH_K]:
+            document.metadata["vector_score"] = score
+            vector_ranking.append(document)
+
+    # Lexical ranking with BM25 over the same chunk set.
     bm25_ranking: list[Document] = []
-    bm25 = _get_bm25(user_id, selected)
+    bm25 = _BM25(all_documents) if all_documents else None
     if bm25 is not None:
-        for document in bm25.search(retrieval_query, FETCH_K):
-            key = _chunk_key(document)
-            pool.setdefault(key, document)
-            bm25_ranking.append(pool[key])
+        bm25_ranking = bm25.search(retrieval_query, FETCH_K)
+
+    pool: dict[str, Document] = {}
+    for document in vector_ranking:
+        pool.setdefault(_chunk_key(document), document)
+    for document in bm25_ranking:
+        pool.setdefault(_chunk_key(document), document)
+    if not pool:
+        return []
 
     # Reciprocal Rank Fusion of the two ranked lists.
     fused_scores: dict[str, float] = defaultdict(float)
@@ -761,9 +685,6 @@ def retrieve_docs(
             fused_scores[key] += 1.0 / (RRF_K + rank + 1)
             rank += 1
 
-    if not pool:
-        return []
-
     ranked = sorted(
         pool.values(),
         key=lambda document: fused_scores.get(_chunk_key(document), 0.0),
@@ -773,10 +694,7 @@ def retrieve_docs(
         document.metadata["retrieval_score"] = fused_scores.get(
             _chunk_key(document), 0.0
         )
-
-    candidates = ranked[: max(RERANK_CANDIDATES, k)]
-    candidates = _rerank(query, candidates)
-    return candidates[:k]
+    return ranked[:k]
 
 
 # ---------------------------------------------------------------------------

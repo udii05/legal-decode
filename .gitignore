@@ -1,9 +1,13 @@
 venv/
-.venv
+.venv/
 __pycache__/
+*.pyc
 .env
+.env.*
+!.env.example
 data/
 pdfs/
 vectorstore/
 *.faiss
 *.db
+.vercel

@@ -1,35 +1,32 @@
-"""LawBot test suite (stdlib unittest).
+"""Legal Decode test suite (stdlib unittest, fully offline).
 
-Covers the security-critical pieces without downloading models:
+Covers the security-critical pieces without network access or model downloads:
 
-* password hashing and session lifecycle
+* password hashing and session lifecycle (Vercel Blob-backed store, in-memory here)
 * signup/login/logout API flow and CSRF origin checks
-* per-user document isolation (filesystem + API)
+* per-user document isolation (storage + API)
 * legal-section chunking in English, Hindi and Bengali
 * language detection, legal-reference expansion
 * cross-language citation verification
-* briefing generation with a fake LLM (no network)
+* upload validation (non-PDF, scanned/empty, missing embeddings key)
+* briefing generation and caching with a fake LLM
+* full upload -> briefing -> cited answer -> delete flow
 """
 
 from __future__ import annotations
 
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 import uuid
 from pathlib import Path
 from unittest import mock
 
-TEMP_DIR = tempfile.mkdtemp(prefix="lawbot-tests-")
-os.environ["LAWBOT_DATA_DIR"] = TEMP_DIR
-os.environ["LAWBOT_COOKIE_SECURE"] = "0"
-os.environ["LAWBOT_RERANK"] = "0"
-os.environ["LAWBOT_PBKDF2_ITERATIONS"] = "1000"
-os.environ.pop("GROQ_API_KEY", None)
-os.environ["LAWBOT_BACKEND"] = "hf"
+os.environ["LEGAL_DECODE_COOKIE_SECURE"] = "0"
+os.environ["LEGAL_DECODE_PBKDF2_ITERATIONS"] = "1000"
+os.environ["LEGAL_DECODE_STORAGE"] = "local"
+os.environ["GEMINI_API_KEY"] = ""
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -38,10 +35,10 @@ import auth  # noqa: E402
 import db  # noqa: E402
 import language  # noqa: E402
 import rag_pipeline  # noqa: E402
+import storage  # noqa: E402
 import vector_database  # noqa: E402
-from langchain_core.documents import Document  # noqa: E402
-from langchain_core.embeddings import Embeddings  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
+from vector_database import Document  # noqa: E402
 
 import server  # noqa: E402
 
@@ -50,10 +47,40 @@ def unique_email(prefix: str = "user") -> str:
     return f"{prefix}-{uuid.uuid4().hex[:10]}@example.com"
 
 
-def make_user(password: str = "password123") -> dict:
+class IsolatedTestCase(unittest.TestCase):
+    """Each test gets a fresh in-memory blob store and clean module state."""
+
+    def setUp(self) -> None:
+        storage.set_store(storage.InMemoryBlobStore())
+        auth._attempts.clear()
+        rag_pipeline._llm = None
+        rag_pipeline._backend_label = None
+        vector_database._embedding_model = None
+
+
+def make_user(password: str = "password123", language: str = "en") -> dict:
     return db.create_user(
-        unique_email(), auth.hash_password(password), preferred_language="en"
+        unique_email(), auth.hash_password(password), preferred_language=language
     )
+
+
+class FakeEmbeddings:
+    """Deterministic bag-of-words embeddings (8 dims, no network)."""
+
+    WORDS = ("deposit", "refund", "rent", "notice", "termination", "damage", "month", "day")
+
+    def _vector(self, text: str) -> list[float]:
+        lower = text.lower()
+        vector = [1.0 if word in lower else 0.0 for word in self.WORDS]
+        if not any(vector):
+            vector[-1] = 0.01
+        return vector
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._vector(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._vector(text)
 
 
 def write_fake_document(
@@ -61,31 +88,11 @@ def write_fake_document(
     doc_name: str = "rental-agreement.pdf",
     text: str = "The security deposit is refundable within 30 days. [1]",
     doc_language: str = "en",
+    doc_id: str | None = None,
 ) -> str:
-    """Create a metadata + chunk store without invoking embeddings."""
-    doc_id = uuid.uuid4().hex[:16]
-    directory = vector_database.doc_dir(user_id, doc_id)
-    (directory / "db_faiss").mkdir(parents=True, exist_ok=True)
-    (directory / "db_faiss" / "index.faiss").write_bytes(b"fake")
-
-    meta = {
-        "doc_id": doc_id,
-        "doc_name": doc_name,
-        "file_name": f"{doc_id}_{doc_name}",
-        "pages": 1,
-        "chunks": 1,
-        "language": doc_language,
-        "created_at": db.utc_now(),
-        "embedding_model": vector_database.EMBEDDING_MODEL_NAME,
-        "chunk_size": vector_database.CHUNK_SIZE,
-        "chunk_overlap": vector_database.CHUNK_OVERLAP,
-        "parser_version": vector_database.PARSER_VERSION,
-    }
-    (directory / "meta.json").write_text(
-        json.dumps(meta, ensure_ascii=False), encoding="utf-8"
-    )
-
-    chunk = {
+    """Store metadata + one embedded chunk without invoking any API."""
+    doc_id = doc_id or uuid.uuid4().hex[:16]
+    record = {
         "page_content": text,
         "metadata": {
             "doc_id": doc_id,
@@ -96,10 +103,34 @@ def write_fake_document(
             "chunk_index": 0,
             "language": doc_language,
         },
+        "embedding": FakeEmbeddings().embed_documents([text])[0],
     }
-    (directory / "chunks.jsonl").write_text(
-        json.dumps(chunk, ensure_ascii=False) + "\n", encoding="utf-8"
+    storage.put_json(
+        vector_database.chunks_key(user_id, doc_id),
+        {
+            "doc_id": doc_id,
+            "embedding_model": vector_database.EMBEDDING_MODEL_NAME,
+            "embedding_dim": vector_database.EMBEDDING_DIM,
+            "chunks": [record],
+        },
     )
+    meta = {
+        "doc_id": doc_id,
+        "doc_name": doc_name,
+        "pages": 1,
+        "chunks": 1,
+        "language": doc_language,
+        "created_at": db.utc_now(),
+        "embedding_model": vector_database.EMBEDDING_MODEL_NAME,
+        "embedding_dim": vector_database.EMBEDDING_DIM,
+        "chunk_size": vector_database.CHUNK_SIZE,
+        "chunk_overlap": vector_database.CHUNK_OVERLAP,
+        "parser_version": vector_database.PARSER_VERSION,
+    }
+    payload = storage.get_json(vector_database.docs_key(user_id)) or {}
+    documents = payload.get("documents") if isinstance(payload.get("documents"), list) else []
+    documents.append(meta)
+    storage.put_json(vector_database.docs_key(user_id), {"documents": documents})
     return doc_id
 
 
@@ -129,14 +160,54 @@ class RoutedFakeLLM:
         self.answer = answer
         self.prompts: list[str] = []
 
-    def invoke(self, prompt: str, max_tokens: int | None = None):
+    def invoke(self, prompt: str, max_tokens: int | None = None) -> str:
         self.prompts.append(prompt)
         if "six section headings" in prompt:
             return BRIEFING_RESPONSE
         return self.answer
 
 
-class PasswordTests(unittest.TestCase):
+def build_minimal_pdf(lines: list[str]) -> bytes:
+    """Build a tiny text PDF without external libraries."""
+    escaped = [line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") for line in lines]
+    commands = ["BT", "/F1 12 Tf", "72 720 Td"]
+    for index, line in enumerate(escaped):
+        if index:
+            commands.append("0 -18 Td")
+        commands.append(f"({line}) Tj")
+    commands.append("ET")
+    stream = ("\n".join(commands)).encode("latin-1")
+
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+        ),
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+
+    output = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(output))
+        output += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+
+    xref_start = len(output)
+    output += f"xref\n0 {len(objects) + 1}\n".encode()
+    output += b"0000000000 65535 f \n"
+    for offset in offsets:
+        output += f"{offset:010d} 00000 n \n".encode()
+    output += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+        f"startxref\n{xref_start}\n%%EOF\n"
+    ).encode()
+    return bytes(output)
+
+
+class PasswordTests(IsolatedTestCase):
     def test_hash_and_verify(self):
         stored = auth.hash_password("correct horse battery staple")
         self.assertTrue(stored.startswith("pbkdf2_sha256$"))
@@ -154,7 +225,7 @@ class PasswordTests(unittest.TestCase):
         self.assertIsNotNone(auth.validate_email("not-an-email"))
 
 
-class SessionTests(unittest.TestCase):
+class SessionTests(IsolatedTestCase):
     def test_session_roundtrip(self):
         user = make_user()
         token = auth.create_session(user["id"])
@@ -176,7 +247,7 @@ class SessionTests(unittest.TestCase):
             db.create_user(email, auth.hash_password("password456"))
 
 
-class LanguageTests(unittest.TestCase):
+class LanguageTests(IsolatedTestCase):
     def test_detection(self):
         self.assertEqual(language.detect_language("This Agreement is governed by law."), "en")
         self.assertEqual(
@@ -192,7 +263,7 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(language.normalize_language(None), "en")
 
 
-class ChunkingTests(unittest.TestCase):
+class ChunkingTests(IsolatedTestCase):
     def test_english_sections(self):
         text = (
             "SECTION 1 Definitions\nTenant means the person renting.\n\n"
@@ -224,8 +295,23 @@ class ChunkingTests(unittest.TestCase):
         self.assertEqual(chunks[0].metadata["language"], "en")
         self.assertIn("SECTION 1", chunks[0].metadata["section"])
 
+    def test_long_section_splits_into_bounded_chunks(self):
+        text = "SECTION 1 Terms\n" + ("The tenant shall pay the rent on time. " * 120)
+        documents = [Document(page_content=text, metadata={"page": 1})]
+        chunks = vector_database.create_chunks(
+            documents, "abcdef1234567890", "x.pdf", "en"
+        )
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(
+            all(len(chunk.page_content) <= vector_database.CHUNK_SIZE for chunk in chunks)
+        )
+        self.assertEqual(
+            [chunk.metadata["chunk_index"] for chunk in chunks],
+            list(range(len(chunks))),
+        )
 
-class ReferenceExpansionTests(unittest.TestCase):
+
+class ReferenceExpansionTests(IsolatedTestCase):
     def test_cross_script_variants(self):
         expanded = rag_pipeline._expand_legal_references("section 12")
         self.assertIn("धारा 12", expanded)
@@ -237,7 +323,7 @@ class ReferenceExpansionTests(unittest.TestCase):
         self.assertIn("section 12", expanded)
 
 
-class VerificationTests(unittest.TestCase):
+class VerificationTests(IsolatedTestCase):
     context = "The security deposit is refundable within 30 days of vacating."
 
     def test_same_language_verified(self):
@@ -262,11 +348,11 @@ class VerificationTests(unittest.TestCase):
         self.assertIsNone(support)
 
     def test_citation_digits_normalized(self):
-        normalized = rag_pipeline._normalize_citation_markers("धारा [१] और [২]")
+        normalized = rag_pipeline._normalize_citation_markers("धारा [१] और [२]")
         self.assertEqual(normalized, "धारा [1] और [2]")
 
 
-class IsolationTests(unittest.TestCase):
+class IsolationTests(IsolatedTestCase):
     def test_documents_are_scoped_per_user(self):
         user_a = make_user()
         user_b = make_user()
@@ -285,15 +371,17 @@ class IsolationTests(unittest.TestCase):
         self.assertIsNotNone(vector_database.get_document(user_b["id"], doc_b))
 
         self.assertTrue(vector_database.delete_document(user_a["id"], doc_a))
-        self.assertNotIn(doc_a, {
-            doc["doc_id"] for doc in vector_database.list_documents(user_a["id"])
-        })
+        self.assertNotIn(
+            doc_a,
+            {doc["doc_id"] for doc in vector_database.list_documents(user_a["id"])},
+        )
 
     def test_api_state_is_per_user(self):
         user_a = make_user()
         user_b = make_user()
         write_fake_document(user_a["id"], "a.pdf")
         write_fake_document(user_b["id"], "b.pdf")
+        doc_b_id = vector_database.list_documents(user_b["id"])[0]["doc_id"]
 
         with TestClient(server.app) as client:
             login_a = client.post(
@@ -303,21 +391,17 @@ class IsolationTests(unittest.TestCase):
             self.assertEqual(login_a.status_code, 200)
             state_a = client.get("/api/state").json()
             self.assertEqual(len(state_a["documents"]), 1)
-            doc_b_id = vector_database.list_documents(user_b["id"])[0]["doc_id"]
             removed = client.delete(f"/api/documents/{doc_b_id}")
             self.assertEqual(removed.status_code, 200)
             self.assertFalse(removed.json()["deleted"])
             self.assertEqual(len(vector_database.list_documents(user_b["id"])), 1)
 
 
-class ApiAuthTests(unittest.TestCase):
+class ApiAuthTests(IsolatedTestCase):
     def test_protected_endpoint_requires_session(self):
         with TestClient(server.app) as client:
             self.assertEqual(client.get("/api/state").status_code, 401)
-            self.assertEqual(
-                client.get("/api/health").status_code,
-                200,
-            )
+            self.assertEqual(client.get("/api/health").status_code, 200)
 
     def test_signup_login_logout_flow(self):
         email = unique_email("flow")
@@ -333,7 +417,7 @@ class ApiAuthTests(unittest.TestCase):
             )
             self.assertEqual(signup.status_code, 200)
             self.assertEqual(signup.json()["user"]["preferred_language"], "bn")
-            self.assertTrue(client.get("/api/auth/me").json()["user"]["email"] == email)
+            self.assertEqual(client.get("/api/auth/me").json()["user"]["email"], email)
 
             logout = client.post("/api/auth/logout")
             self.assertEqual(logout.status_code, 200)
@@ -380,9 +464,7 @@ class ApiAuthTests(unittest.TestCase):
                 "/api/auth/login",
                 json={"email": user["email"], "password": "password123"},
             )
-            updated = client.patch(
-                "/api/auth/me", json={"preferred_language": "hi"}
-            )
+            updated = client.patch("/api/auth/me", json={"preferred_language": "hi"})
             self.assertEqual(updated.status_code, 200)
             self.assertEqual(updated.json()["user"]["preferred_language"], "hi")
 
@@ -399,7 +481,54 @@ class ApiAuthTests(unittest.TestCase):
             self.assertEqual(bad_language.status_code, 400)
 
 
-class BriefingTests(unittest.TestCase):
+class UploadValidationTests(IsolatedTestCase):
+    def _login(self, client: TestClient) -> None:
+        user = make_user()
+        response = client.post(
+            "/api/auth/login",
+            json={"email": user["email"], "password": "password123"},
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_rejects_non_pdf(self):
+        with TestClient(server.app) as client:
+            self._login(client)
+            response = client.post(
+                "/api/upload",
+                files={"file": ("notes.pdf", b"this is not a pdf", "application/pdf")},
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("valid PDF", response.json()["error"])
+
+    def test_rejects_pdf_without_text(self):
+        with TestClient(server.app) as client:
+            self._login(client)
+            blank = build_minimal_pdf([" "])
+            response = client.post(
+                "/api/upload",
+                files={"file": ("scan.pdf", blank, "application/pdf")},
+            )
+            self.assertEqual(response.status_code, 422)
+            self.assertIn("No selectable text", response.json()["error"])
+
+    def test_missing_gemini_key_is_reported(self):
+        with TestClient(server.app) as client:
+            self._login(client)
+            pdf = build_minimal_pdf(
+                [
+                    "SECTION 1 Deposit",
+                    "The security deposit is refundable within 30 days.",
+                ]
+            )
+            response = client.post(
+                "/api/upload",
+                files={"file": ("rental.pdf", pdf, "application/pdf")},
+            )
+            self.assertEqual(response.status_code, 503)
+            self.assertIn("GEMINI_API_KEY", response.json()["error"])
+
+
+class BriefingTests(IsolatedTestCase):
     def test_pipeline_briefing_with_fake_llm(self):
         user = make_user()
         doc_id = write_fake_document(user["id"])
@@ -435,60 +564,7 @@ class BriefingTests(unittest.TestCase):
                 self.assertTrue(second.json()["cached"])
 
 
-def build_minimal_pdf(lines: list[str]) -> bytes:
-    """Build a tiny text PDF without external libraries."""
-    escaped = [line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") for line in lines]
-    commands = ["BT", "/F1 12 Tf", "72 720 Td"]
-    for index, line in enumerate(escaped):
-        if index:
-            commands.append("0 -18 Td")
-        commands.append(f"({line}) Tj")
-    commands.append("ET")
-    stream = ("\n".join(commands)).encode("latin-1")
-
-    objects = [
-        b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        (
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-            b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
-        ),
-        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    ]
-
-    output = bytearray(b"%PDF-1.4\n")
-    offsets: list[int] = []
-    for number, body in enumerate(objects, start=1):
-        offsets.append(len(output))
-        output += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
-
-    xref_start = len(output)
-    output += f"xref\n0 {len(objects) + 1}\n".encode()
-    output += b"0000000000 65535 f \n"
-    for offset in offsets:
-        output += f"{offset:010d} 00000 n \n".encode()
-    output += (
-        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
-        f"startxref\n{xref_start}\n%%EOF\n"
-    ).encode()
-    return bytes(output)
-
-
-class FakeEmbeddings(Embeddings):
-    """Deterministic 8-dimensional embeddings; no model download."""
-
-    def embed_documents(self, texts):
-        return [
-            [1.0, float(len(text) % 5), 0.5, 0.25, 0.1, 0.0, 0.0, 0.1]
-            for text in texts
-        ]
-
-    def embed_query(self, text):
-        return [1.0, float(len(text) % 5), 0.5, 0.25, 0.1, 0.0, 0.0, 0.1]
-
-
-class EndToEndTests(unittest.TestCase):
+class EndToEndTests(IsolatedTestCase):
     def test_upload_briefing_and_ask(self):
         user = make_user()
         pdf = build_minimal_pdf(
@@ -546,9 +622,11 @@ class EndToEndTests(unittest.TestCase):
                 self.assertTrue(removed.json()["deleted"])
                 self.assertEqual(len(client.get("/api/state").json()["documents"]), 0)
 
-
-def tearDownModule():
-    shutil.rmtree(TEMP_DIR, ignore_errors=True)
+                # Briefings cached for that user are cleared on delete.
+                self.assertEqual(
+                    storage.get_store().list(prefix=f"v1/users/{user['id']}/briefings/"),
+                    [],
+                )
 
 
 if __name__ == "__main__":

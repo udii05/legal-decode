@@ -48,6 +48,7 @@ from rag_pipeline import (
 )
 from vector_database import (
     MAX_UPLOAD_BYTES,
+    EmbeddingUnavailableError,
     ScannedPdfError,
     count_documents,
     delete_document,
@@ -60,29 +61,15 @@ BASE_DIR = Path(__file__).resolve().parent
 WEB_DIR = BASE_DIR / "web"
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("font/woff", ".woff")
-logger = logging.getLogger("lawbot")
+logger = logging.getLogger("legal_decode")
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 
-MAX_DOCUMENTS = int(os.getenv("LAWBOT_MAX_DOCS", "10"))
+MAX_DOCUMENTS = int(os.getenv("LEGAL_DECODE_MAX_DOCS", "10"))
 PUBLIC_API_PATHS = {"/api/health", "/api/auth/signup", "/api/auth/login"}
 PUBLIC_DOC_FIELDS = ("doc_id", "doc_name", "pages", "chunks", "created_at", "language")
-
-db.init_db()
-
-
-class _UploadedPdf:
-    """Adapter so vector_database can accept a Starlette UploadFile."""
-
-    def __init__(self, filename: str, data: bytes):
-        self.name = filename
-        self.size = len(data)
-        self._data = data
-
-    def getbuffer(self) -> memoryview:
-        return memoryview(self._data)
 
 
 def _public_doc(meta: dict[str, Any]) -> dict[str, Any]:
@@ -163,7 +150,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             response.headers.setdefault("Cache-Control", "public, max-age=3600")
         elif request.url.path in {"/", "/index.html"}:
             response.headers.setdefault("Cache-Control", "no-cache")
-        if auth.COOKIE_SECURE or request.url.scheme == "https":
+        if auth.COOKIE_SECURE or request.url.scheme == "https" or (
+            request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
+            == "https"
+        ):
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
             )
@@ -342,9 +332,11 @@ async def upload(request: Request) -> JSONResponse:
         data = await uploaded.read()
         if len(data) > MAX_UPLOAD_BYTES:
             return _error("File is larger than the 50 MB limit.", 413)
-        adapter = _UploadedPdf(uploaded.filename or "document.pdf", data)
         meta, created = await run_in_threadpool(
-            index_uploaded_pdf, user["id"], adapter
+            index_uploaded_pdf,
+            user["id"],
+            uploaded.filename or "document.pdf",
+            data,
         )
         if created:
             invalidate_caches()
@@ -353,6 +345,8 @@ async def upload(request: Request) -> JSONResponse:
         )
     except ScannedPdfError as exc:
         return _error(str(exc), 422)
+    except EmbeddingUnavailableError as exc:
+        return _error(str(exc), 503)
     except ValueError as exc:
         return _error(str(exc), 400)
     except Exception:
@@ -478,6 +472,9 @@ async def remove_document(request: Request) -> JSONResponse:
         return JSONResponse({"deleted": bool(removed)})
     except ValueError as exc:
         return _error(str(exc), 400)
+    except Exception:
+        logger.exception("Document deletion failed")
+        return _error("The document could not be removed. Try again.", 500)
 
 
 routes = [
@@ -508,7 +505,7 @@ if __name__ == "__main__":
 
     uvicorn.run(
         "server:app",
-        host=os.getenv("LAWBOT_HOST", "127.0.0.1"),
-        port=int(os.getenv("LAWBOT_PORT", "8501")),
+        host=os.getenv("LEGAL_DECODE_HOST", "127.0.0.1"),
+        port=int(os.getenv("LEGAL_DECODE_PORT", "8501")),
         log_level="info",
     )

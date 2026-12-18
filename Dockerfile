@@ -1,23 +1,16 @@
-FROM python:3.13-slim
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    HF_HOME=/data/hf-cache \
-    LAWBOT_DATA_DIR=/data \
-    LAWBOT_HOST=0.0.0.0 \
-    LAWBOT_PORT=8080
+    LEGAL_DECODE_DATA_DIR=/data \
+    LEGAL_DECODE_HOST=0.0.0.0 \
+    LEGAL_DECODE_PORT=8080
 
 WORKDIR /app
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY requirements.txt .
-# CPU-only torch keeps the image much smaller than the default CUDA build.
 RUN pip install --upgrade pip \
-    && pip install torch --index-url https://download.pytorch.org/whl/cpu \
     && pip install -r requirements.txt
 
 COPY . .

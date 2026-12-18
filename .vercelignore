@@ -1,0 +1,13 @@
+.venv
+venv
+__pycache__
+*.pyc
+data
+pdfs
+vectorstore
+legacy
+tests
+.vscode
+EPICS23-602.pdf
+.vercel
+samples

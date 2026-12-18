@@ -7,7 +7,7 @@ Design notes (kept deliberately simple and auditable for a portfolio project):
 * Sessions are opaque random tokens.  Only a SHA-256 hash of the token is
   stored in the database, so a database leak does not expose live sessions.
 * The session cookie is HttpOnly + SameSite=Lax.  ``Secure`` is switched on in
-  production through ``LAWBOT_COOKIE_SECURE=1``.
+  production through ``LEGAL_DECODE_COOKIE_SECURE=1``.
 """
 
 from __future__ import annotations
@@ -18,7 +18,14 @@ import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
+
+from dotenv import load_dotenv
+
+_BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(_BASE_DIR / ".env.local")
+load_dotenv(_BASE_DIR / ".env")
 
 import db
 from language import normalize_language
@@ -26,11 +33,11 @@ from language import normalize_language
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 128
-PBKDF2_ITERATIONS = int(os.getenv("LAWBOT_PBKDF2_ITERATIONS", "260000"))
+PBKDF2_ITERATIONS = int(os.getenv("LEGAL_DECODE_PBKDF2_ITERATIONS", "260000"))
 
-SESSION_COOKIE = "lawbot_session"
-SESSION_TTL_HOURS = int(os.getenv("LAWBOT_SESSION_HOURS", str(24 * 7)))
-COOKIE_SECURE = os.getenv("LAWBOT_COOKIE_SECURE", "0").strip().lower() in {
+SESSION_COOKIE = "legal_decode_session"
+SESSION_TTL_HOURS = int(os.getenv("LEGAL_DECODE_SESSION_HOURS", str(24 * 7)))
+COOKIE_SECURE = os.getenv("LEGAL_DECODE_COOKIE_SECURE", "0").strip().lower() in {
     "1",
     "true",
     "yes",

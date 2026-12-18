@@ -1,53 +1,35 @@
-"""SQLite persistence for LawBot: users, sessions and cached briefings.
+"""Account, session and briefing persistence backed by Vercel Blob.
 
-The database is intentionally small and dependency-free (stdlib sqlite3).  User
-documents themselves live on disk under ``data/users/<user_id>/``; this database
-stores identity, login sessions and generated briefings.
+Everything is JSON in the private Blob store:
+
+    v1/auth.json                                  users + sessions
+    v1/users/<user_id>/briefings/<scope>.json     cached briefings
+
+Users are keyed by email inside the auth document.  The operations are small
+and lock-protected inside a process; the demo's traffic is tiny, so a single
+document is far simpler than a database while still keeping every account's
+data separate.
 """
 
 from __future__ import annotations
 
-import json
 import os
-import sqlite3
+import threading
 import uuid
-from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-DATA_DIR = Path(
-    os.getenv("LAWBOT_DATA_DIR", str(Path(__file__).resolve().parent / "data"))
-)
-DB_PATH = DATA_DIR / "lawbot.db"
+from dotenv import load_dotenv
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
-    id                  TEXT PRIMARY KEY,
-    email               TEXT NOT NULL UNIQUE,
-    password_hash       TEXT NOT NULL,
-    preferred_language  TEXT NOT NULL DEFAULT 'en',
-    created_at          TEXT NOT NULL
-);
+_BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(_BASE_DIR / ".env.local")
+load_dotenv(_BASE_DIR / ".env")
 
-CREATE TABLE IF NOT EXISTS sessions (
-    token_hash  TEXT PRIMARY KEY,
-    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at  TEXT NOT NULL,
-    expires_at  TEXT NOT NULL
-);
+import storage  # noqa: E402
 
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
-
-CREATE TABLE IF NOT EXISTS briefings (
-    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    scope_key   TEXT NOT NULL,
-    payload     TEXT NOT NULL,
-    created_at  TEXT NOT NULL,
-    PRIMARY KEY (user_id, scope_key)
-);
-"""
+AUTH_KEY = "v1/auth.json"
+_auth_lock = threading.RLock()
 
 
 class DuplicateEmailError(Exception):
@@ -58,163 +40,186 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-@contextmanager
-def connection():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    try:
-        yield conn
-        conn.commit()
-    finally:
-        conn.close()
+def _load_auth() -> dict[str, Any]:
+    payload = storage.get_json(AUTH_KEY) or {}
+    users = payload.get("users")
+    sessions = payload.get("sessions")
+    if not isinstance(users, dict):
+        users = {}
+    if not isinstance(sessions, dict):
+        sessions = {}
+    return {"users": users, "sessions": sessions}
 
 
-def init_db() -> None:
-    with connection() as conn:
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.executescript(SCHEMA)
+def _save_auth(payload: dict[str, Any]) -> None:
+    storage.put_json(AUTH_KEY, payload)
 
 
-def _row_to_user(row: sqlite3.Row | None) -> dict[str, Any] | None:
-    if row is None:
-        return None
+def _public_auth_user(user: dict[str, Any]) -> dict[str, Any]:
     return {
-        "id": row["id"],
-        "email": row["email"],
-        "password_hash": row["password_hash"],
-        "preferred_language": row["preferred_language"],
-        "created_at": row["created_at"],
+        "id": user.get("id"),
+        "email": user.get("email"),
+        "password_hash": user.get("password_hash"),
+        "preferred_language": user.get("preferred_language", "en"),
+        "created_at": user.get("created_at"),
     }
 
 
 # ---------------------------------------------------------------------------
 # Users
 # ---------------------------------------------------------------------------
-def create_user(email: str, password_hash: str, preferred_language: str = "en") -> dict[str, Any]:
+def create_user(
+    email: str, password_hash: str, preferred_language: str = "en"
+) -> dict[str, Any]:
     user_id = uuid.uuid4().hex
     created_at = utc_now()
-    try:
-        with connection() as conn:
-            conn.execute(
-                "INSERT INTO users (id, email, password_hash, preferred_language, created_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (user_id, email, password_hash, preferred_language, created_at),
-            )
-    except sqlite3.IntegrityError as exc:
-        raise DuplicateEmailError("An account with this email already exists.") from exc
-    return {
+    user = {
         "id": user_id,
         "email": email,
         "password_hash": password_hash,
         "preferred_language": preferred_language,
         "created_at": created_at,
     }
+    with _auth_lock:
+        auth = _load_auth()
+        if email in auth["users"]:
+            raise DuplicateEmailError("An account with this email already exists.")
+        auth["users"][email] = user
+        _save_auth(auth)
+    return dict(user)
 
 
 def get_user_by_email(email: str) -> dict[str, Any] | None:
-    with connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM users WHERE email = ?", (email,)
-        ).fetchone()
-    return _row_to_user(row)
+    with _auth_lock:
+        auth = _load_auth()
+        user = auth["users"].get(email)
+        return _public_auth_user(user) if isinstance(user, dict) else None
 
 
 def get_user_by_id(user_id: str) -> dict[str, Any] | None:
-    with connection() as conn:
-        row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    return _row_to_user(row)
+    with _auth_lock:
+        auth = _load_auth()
+        for user in auth["users"].values():
+            if isinstance(user, dict) and user.get("id") == user_id:
+                return _public_auth_user(user)
+    return None
 
 
 def set_preferred_language(user_id: str, language: str) -> None:
-    with connection() as conn:
-        conn.execute(
-            "UPDATE users SET preferred_language = ? WHERE id = ?",
-            (language, user_id),
-        )
+    with _auth_lock:
+        auth = _load_auth()
+        changed = False
+        for user in auth["users"].values():
+            if isinstance(user, dict) and user.get("id") == user_id:
+                user["preferred_language"] = language
+                changed = True
+                break
+        if changed:
+            _save_auth(auth)
 
 
 def count_users() -> int:
-    with connection() as conn:
-        row = conn.execute("SELECT COUNT(*) AS count FROM users").fetchone()
-    return int(row["count"]) if row else 0
+    with _auth_lock:
+        return len(_load_auth()["users"])
 
 
 # ---------------------------------------------------------------------------
 # Sessions
 # ---------------------------------------------------------------------------
 def create_session(user_id: str, token_hash: str, expires_at: str) -> None:
-    with connection() as conn:
-        conn.execute(
-            "INSERT INTO sessions (token_hash, user_id, created_at, expires_at)"
-            " VALUES (?, ?, ?, ?)",
-            (token_hash, user_id, utc_now(), expires_at),
-        )
+    with _auth_lock:
+        auth = _load_auth()
+        auth["sessions"][token_hash] = {
+            "user_id": user_id,
+            "created_at": utc_now(),
+            "expires_at": expires_at,
+        }
+        _save_auth(auth)
 
 
 def get_session(token_hash: str) -> dict[str, Any] | None:
-    with connection() as conn:
-        row = conn.execute(
-            "SELECT s.token_hash, s.expires_at, u.*"
-            " FROM sessions s JOIN users u ON u.id = s.user_id"
-            " WHERE s.token_hash = ?",
-            (token_hash,),
-        ).fetchone()
-    if row is None:
+    with _auth_lock:
+        auth = _load_auth()
+        session = auth["sessions"].get(token_hash)
+        if not isinstance(session, dict):
+            return None
+        user_id = session.get("user_id")
+        user = next(
+            (
+                item
+                for item in auth["users"].values()
+                if isinstance(item, dict) and item.get("id") == user_id
+            ),
+            None,
+        )
+    if not isinstance(user, dict):
         return None
     return {
-        "token_hash": row["token_hash"],
-        "expires_at": row["expires_at"],
-        "id": row["id"],
-        "email": row["email"],
-        "password_hash": row["password_hash"],
-        "preferred_language": row["preferred_language"],
-        "created_at": row["created_at"],
+        "token_hash": token_hash,
+        "expires_at": session.get("expires_at"),
+        "id": user.get("id"),
+        "email": user.get("email"),
+        "password_hash": user.get("password_hash"),
+        "preferred_language": user.get("preferred_language", "en"),
+        "created_at": user.get("created_at"),
     }
 
 
 def delete_session(token_hash: str) -> None:
-    with connection() as conn:
-        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+    with _auth_lock:
+        auth = _load_auth()
+        if token_hash in auth["sessions"]:
+            auth["sessions"].pop(token_hash, None)
+            _save_auth(auth)
 
 
 def delete_user_sessions(user_id: str) -> None:
-    with connection() as conn:
-        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    with _auth_lock:
+        auth = _load_auth()
+        stale = [
+            token_hash
+            for token_hash, session in auth["sessions"].items()
+            if isinstance(session, dict) and session.get("user_id") == user_id
+        ]
+        if stale:
+            for token_hash in stale:
+                auth["sessions"].pop(token_hash, None)
+            _save_auth(auth)
 
 
 def purge_expired_sessions(now: str) -> None:
-    with connection() as conn:
-        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+    with _auth_lock:
+        auth = _load_auth()
+        stale = [
+            token_hash
+            for token_hash, session in auth["sessions"].items()
+            if not isinstance(session, dict)
+            or str(session.get("expires_at", "")) <= now
+        ]
+        if stale:
+            for token_hash in stale:
+                auth["sessions"].pop(token_hash, None)
+            _save_auth(auth)
 
 
 # ---------------------------------------------------------------------------
 # Briefings
 # ---------------------------------------------------------------------------
+def _briefing_key(user_id: str, scope_key: str) -> str:
+    return f"v1/users/{user_id}/briefings/{scope_key}.json"
+
+
 def save_briefing(user_id: str, scope_key: str, payload: dict[str, Any]) -> None:
-    with connection() as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO briefings (user_id, scope_key, payload, created_at)"
-            " VALUES (?, ?, ?, ?)",
-            (user_id, scope_key, json.dumps(payload, ensure_ascii=False), utc_now()),
-        )
+    storage.put_json(_briefing_key(user_id, scope_key), payload)
 
 
 def get_briefing(user_id: str, scope_key: str) -> dict[str, Any] | None:
-    with connection() as conn:
-        row = conn.execute(
-            "SELECT payload FROM briefings WHERE user_id = ? AND scope_key = ?",
-            (user_id, scope_key),
-        ).fetchone()
-    if row is None:
-        return None
-    try:
-        return json.loads(row["payload"])
-    except json.JSONDecodeError:
-        return None
+    return storage.get_json(_briefing_key(user_id, scope_key))
 
 
 def delete_briefings_for_user(user_id: str) -> None:
-    with connection() as conn:
-        conn.execute("DELETE FROM briefings WHERE user_id = ?", (user_id,))
+    store = storage.get_store()
+    prefix = f"v1/users/{user_id}/briefings/"
+    keys = store.list(prefix=prefix)
+    if keys:
+        store.delete(keys)
