@@ -8,11 +8,6 @@ passage it came from.
 **Live demo:** <https://legal-decode-seven.vercel.app> · runs on Vercel Functions
 with Gemini and a private Vercel Blob store.
 
-> **Important Notice:** This website is in its pre-production stage and has not
-> been fully validated for production use. We strongly recommend refraining from
-> uploading any sensitive, confidential, or personally identifiable documents at
-> this time.
-
 Legal Decode explains documents. It is not a lawyer and does not give legal advice.
 
 ---
@@ -197,7 +192,7 @@ Project setup notes:
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/health` | Health check (public) |
-| `POST` | `/api/auth/signup` | Create account (`accept_notice` required) |
+| `POST` | `/api/auth/signup` | Create account |
 | `POST` | `/api/auth/login` | Sign in, sets session cookie |
 | `POST` | `/api/auth/logout` | Sign out |
 | `GET` | `/api/auth/me` | Current user |

@@ -412,7 +412,6 @@ class ApiAuthTests(IsolatedTestCase):
                     "email": email,
                     "password": "password123",
                     "preferred_language": "bn",
-                    "accept_notice": True,
                 },
             )
             self.assertEqual(signup.status_code, 200)
@@ -433,17 +432,16 @@ class ApiAuthTests(IsolatedTestCase):
             )
             self.assertEqual(login.status_code, 200)
 
-    def test_signup_requires_notice_consent(self):
+    def test_signup_accepts_minimal_payload(self):
         with TestClient(server.app) as client:
             response = client.post(
                 "/api/auth/signup",
                 json={
-                    "email": unique_email("noconsent"),
+                    "email": unique_email("minimal"),
                     "password": "password123",
-                    "accept_notice": False,
                 },
             )
-            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.status_code, 200)
 
     def test_duplicate_signup_rejected(self):
         email = unique_email("dupe")
@@ -451,7 +449,6 @@ class ApiAuthTests(IsolatedTestCase):
             body = {
                 "email": email,
                 "password": "password123",
-                "accept_notice": True,
             }
             self.assertEqual(client.post("/api/auth/signup", json=body).status_code, 200)
             client.post("/api/auth/logout")

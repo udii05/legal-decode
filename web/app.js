@@ -90,7 +90,6 @@ const els = {
     signupEmail: document.getElementById('signupEmail'),
     signupPassword: document.getElementById('signupPassword'),
     signupLanguage: document.getElementById('signupLanguage'),
-    signupConsent: document.getElementById('signupConsent'),
     signupError: document.getElementById('signupError'),
     signupSubmit: document.getElementById('signupSubmit'),
     landingEmail: document.getElementById('landingEmail'),
@@ -415,10 +414,6 @@ async function handleSignup(event) {
         showAuthError(els.signupError, 'Password must be at least 8 characters.');
         return;
     }
-    if (!els.signupConsent.checked) {
-        showAuthError(els.signupError, 'Please confirm the notice before creating an account.');
-        return;
-    }
 
     setButtonBusy(els.signupSubmit, true, 'Creating account…');
     try {
@@ -428,11 +423,9 @@ async function handleSignup(event) {
                 email,
                 password,
                 preferred_language: language,
-                accept_notice: true,
             }),
         });
         els.signupPassword.value = '';
-        els.signupConsent.checked = false;
         await enterApp(data.user);
     } catch (error) {
         showAuthError(els.signupError, error.message || 'Could not create the account.');

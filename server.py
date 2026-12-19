@@ -188,12 +188,6 @@ async def signup(request: Request) -> JSONResponse:
     if payload is None:
         return _error("Invalid request body.", 400)
 
-    if not payload.get("accept_notice"):
-        return _error(
-            "Please confirm that you understand this is a pre-production demo.",
-            400,
-        )
-
     email = auth.clean_email(payload.get("email"))
     password = str(payload.get("password") or "")
     language = normalize_language(payload.get("preferred_language"))
