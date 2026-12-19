@@ -5,7 +5,7 @@ training. Upload a contract, notice or agreement, get a plain-language briefing,
 then ask questions in English, Hindi or Bengali. Every point cites the exact
 passage it came from.
 
-**Live demo:** <https://legal-decode-seven.vercel.app> · runs on Vercel Functions
+**Live demo:** <https://legal-decode-app.vercel.app> · runs on Vercel Functions
 with Gemini and a private Vercel Blob store.
 
 Legal Decode explains documents. It is not a lawyer and does not give legal advice.
