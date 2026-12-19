@@ -136,6 +136,11 @@ class VercelBlobStore:
 
         self._blob = vercel_blob
         self._store_key = self._resolve_store_key()
+        if os.getenv("BLOB_READ_WRITE_TOKEN"):
+            # The SDK prefers VERCEL_OIDC_TOKEN when both exist, but a dev OIDC
+            # token pulled into .env.local expires quickly. Prefer the
+            # long-lived read-write token when it is configured.
+            os.environ.pop("VERCEL_OIDC_TOKEN", None)
 
     @staticmethod
     def _resolve_store_key() -> str:
