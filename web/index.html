@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#0f766e">
     <title>Legal Decode — Understand your legal documents</title>
     <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/static/styles.css?v=8">
+    <link rel="stylesheet" href="/static/styles.css?v=9">
 </head>
 <body>
 <div class="boot-screen" id="bootScreen">
@@ -27,6 +27,7 @@
 
 <section class="auth-view hidden" id="authView">
     <div class="auth-shell">
+        <button class="text-btn auth-back" type="button" id="authBackBtn">← Back to home</button>
         <div class="auth-brand">
             <div class="logo-mark" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
@@ -186,7 +187,7 @@
                     </div>
                 </div>
                 <div class="top-actions">
-                    <label class="field compact">
+                    <label class="field compact member-only">
                         <span>Answer language</span>
                         <select class="lang-select" id="langSelectLanding" aria-label="Answer language">
                             <option value="en">English</option>
@@ -194,15 +195,19 @@
                             <option value="bn">বাংলা</option>
                         </select>
                     </label>
-                    <span class="user-chip" id="landingEmail">Signed in</span>
-                    <button class="text-btn logout-btn" type="button">Sign out</button>
-                    <button class="btn btn-primary" id="topContinue" type="button">
+                    <span class="user-chip member-only" id="landingEmail">Signed in</span>
+                    <button class="text-btn logout-btn member-only" type="button">Sign out</button>
+                    <button class="btn btn-primary member-only" id="topContinue" type="button">
                         Open workspace
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
                              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M5 12h14m-6-6 6 6-6 6"/>
                         </svg>
                     </button>
+                    <div class="guest-actions">
+                        <button class="btn btn-secondary" id="guestSignInBtn" type="button">Sign in</button>
+                        <button class="btn btn-primary" id="guestSignUpBtn" type="button">Create account</button>
+                    </div>
                 </div>
             </header>
 
@@ -247,8 +252,8 @@
                                      stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                     <path d="M12 16V3m0 0L7 8m5-5 5 5M4 15v5h16v-5"/>
                                 </svg>
-                                <div class="upload-title">Drop your PDFs here</div>
-                                <div class="upload-sub">or <b>browse files</b> &middot; PDF only &middot; up to 50 MB</div>
+                                <div class="upload-title">Sign in to upload your PDFs</div>
+                                <div class="upload-sub">or <b>create an account</b> to add your first document</div>
                             </div>
                         </label>
                         <div class="upload-card-bottom">
@@ -260,7 +265,7 @@
                                 </svg>
                                 Files stay in your own account
                             </span>
-                            <span id="fileCount">0 documents ready</span>
+                            <span id="fileCount">Sign in to get started</span>
                         </div>
                     </div>
                 </section>
@@ -334,6 +339,95 @@
             </div>
 
             <div class="landing-foot">Document-grounded information, not legal advice.</div>
+        </section>
+
+        <section class="upload-view hidden" id="uploadView">
+            <header class="landing-topbar upload-topbar">
+                <div class="brand">
+                    <div class="logo-mark" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                             stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 3v18M7 21h10M5 7h14"/>
+                            <path d="M5 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L5 7z"/>
+                            <path d="M19 7l-2.6 6.2a3.2 3.2 0 0 0 5.2 0L19 7z"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <div class="brand-name">Legal Decode</div>
+                        <div class="brand-tag">Legal documents, in plain language</div>
+                    </div>
+                </div>
+                <div class="top-actions">
+                    <label class="field compact">
+                        <span>Answer language</span>
+                        <select class="lang-select" aria-label="Answer language">
+                            <option value="en">English</option>
+                            <option value="hi">हिंदी</option>
+                            <option value="bn">বাংলা</option>
+                        </select>
+                    </label>
+                    <span class="user-chip" id="uploadEmail">Signed in</span>
+                    <button class="text-btn logout-btn" type="button">Sign out</button>
+                </div>
+            </header>
+
+            <div class="upload-page">
+                <div class="notice-banner compact" role="note">
+                    <strong>Important Notice:</strong> This website is currently in its pre-production stage and has not yet been fully validated for production use. We strongly recommend refraining from uploading any sensitive, confidential, or personally identifiable documents at this time.
+                </div>
+
+                <div class="upload-intro">
+                    <div class="eyebrow">Step 01 / Upload</div>
+                    <h1>Upload a legal document.</h1>
+                    <p>Add a contract, notice or agreement. Legal Decode reads it, builds a plain-language briefing,
+                        and lets you ask questions with citations in English, हिंदी or বাংলা.</p>
+                </div>
+
+                <div class="upload-panel">
+                    <label class="drop-zone" id="uploadViewZone" for="uploadViewInput">
+                        <input type="file" id="uploadViewInput" accept="application/pdf,.pdf" multiple hidden>
+                        <div>
+                            <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                 stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 16V3m0 0L7 8m5-5 5 5M4 15v5h16v-5"/>
+                            </svg>
+                            <div class="upload-title">Drop your PDFs here</div>
+                            <div class="upload-sub">or <b>browse files</b> &middot; PDF only &middot; up to 50 MB</div>
+                        </div>
+                    </label>
+                    <div class="upload-card-bottom">
+                        <span class="secure-note">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 3 4.5 6v5.5c0 4.7 3.2 7.9 7.5 9.5 4.3-1.6 7.5-4.8 7.5-9.5V6L12 3Z"/>
+                                <path d="m9 12 2 2 4-4"/>
+                            </svg>
+                            Files stay in your own account
+                        </span>
+                        <span>Text-based PDFs work best</span>
+                    </div>
+                </div>
+
+                <p class="upload-note">After upload, your briefing appears first: what the document is, what it asks
+                    of you, money, dates and risks. Then ask follow-ups in your language and open the cited passages
+                    to check every point.</p>
+
+                <section class="upload-existing hidden" id="uploadLibrary">
+                    <div class="library-head">
+                        <div>
+                            <div class="eyebrow">Your library</div>
+                            <h2>Or continue with a document.</h2>
+                        </div>
+                        <p>Open a document to see its briefing and keep asking.</p>
+                    </div>
+                    <div class="library-grid" id="uploadLibraryFiles"></div>
+                    <div class="library-bottom">
+                        <span id="uploadLibraryStats"></span>
+                    </div>
+                </section>
+
+                <div class="landing-foot">Document-grounded information, not legal advice.</div>
+            </div>
         </section>
 
         <section class="chat-view hidden" id="chatView">
@@ -426,6 +520,6 @@
 <noscript>
     <div class="noscript">Legal Decode needs JavaScript enabled to run.</div>
 </noscript>
-<script src="/static/app.js?v=8" defer></script>
+<script src="/static/app.js?v=9" defer></script>
 </body>
 </html>

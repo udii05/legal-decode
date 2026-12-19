@@ -14,7 +14,7 @@ const state = {
     uploading: false,
     briefingBusy: false,
     initialized: false,
-    view: 'landing',
+    view: 'guest',
     booted: false,
     authTab: 'login',
 };
@@ -30,9 +30,18 @@ const els = {
     authView: document.getElementById('authView'),
     appShell: document.getElementById('appShell'),
     landingView: document.getElementById('landingView'),
+    uploadView: document.getElementById('uploadView'),
     chatView: document.getElementById('chatView'),
     landingUpload: document.getElementById('landingUpload'),
     landingFileInput: document.getElementById('landingFileInput'),
+    uploadViewZone: document.getElementById('uploadViewZone'),
+    uploadViewInput: document.getElementById('uploadViewInput'),
+    uploadLibrary: document.getElementById('uploadLibrary'),
+    uploadLibraryFiles: document.getElementById('uploadLibraryFiles'),
+    uploadLibraryStats: document.getElementById('uploadLibraryStats'),
+    guestSignInBtn: document.getElementById('guestSignInBtn'),
+    guestSignUpBtn: document.getElementById('guestSignUpBtn'),
+    authBackBtn: document.getElementById('authBackBtn'),
     topContinue: document.getElementById('topContinue'),
     startResearchBtn: document.getElementById('startResearchBtn'),
     addDocumentsBtn: document.getElementById('addDocumentsBtn'),
@@ -85,6 +94,7 @@ const els = {
     signupError: document.getElementById('signupError'),
     signupSubmit: document.getElementById('signupSubmit'),
     landingEmail: document.getElementById('landingEmail'),
+    uploadEmail: document.getElementById('uploadEmail'),
     sidebarEmail: document.getElementById('sidebarEmail'),
 };
 
@@ -289,6 +299,9 @@ function updateUserLabels() {
     if (els.landingEmail) {
         els.landingEmail.textContent = email;
     }
+    if (els.uploadEmail) {
+        els.uploadEmail.textContent = email;
+    }
     if (els.sidebarEmail) {
         els.sidebarEmail.textContent = email;
     }
@@ -338,11 +351,16 @@ function setAuthTab(tab) {
     hideAuthError(els.signupError);
 }
 
-function showAuth() {
+function showAuth(tab) {
+    state.view = 'auth';
+    stopQuoteCycle();
     els.bootScreen.classList.add('hidden');
     els.authView.classList.remove('hidden');
     els.appShell.classList.add('hidden');
     document.body.classList.add('auth-mode');
+    if (tab === 'login' || tab === 'signup') {
+        setAuthTab(tab);
+    }
     syncLanguageSelects();
 }
 
@@ -427,11 +445,12 @@ async function enterApp(user) {
     state.user = user;
     state.language = user.preferred_language || 'en';
     state.initialized = false;
+    state.messages = [];
     syncLanguageSelects();
     showApp();
+    showUploadView();
     await loadState();
     renderAll();
-    showLandingView();
 }
 
 function handleSessionExpired() {
@@ -440,7 +459,7 @@ function handleSessionExpired() {
     state.selected = new Set();
     state.messages = [];
     state.initialized = false;
-    showAuth();
+    showAuth('login');
     toast('Your session expired. Please sign in again.', 'warn');
 }
 
@@ -455,22 +474,22 @@ async function handleLogout() {
     state.selected = new Set();
     state.messages = [];
     state.initialized = false;
-    state.view = 'landing';
-    showAuth();
+    showGuestLanding();
     toast('Signed out.');
 }
 
 /* ------------------------------------------------------------------ */
 /* View switching                                                      */
 /* ------------------------------------------------------------------ */
-function showLandingView() {
-    if (!state.user) {
-        showAuth();
-        return;
-    }
-    state.view = 'landing';
-    els.appShell.classList.add('landing');
+function showGuestLanding() {
+    state.view = 'guest';
+    els.bootScreen.classList.add('hidden');
+    els.authView.classList.add('hidden');
+    document.body.classList.remove('auth-mode');
+    els.appShell.classList.remove('hidden', 'uploading');
+    els.appShell.classList.add('landing', 'guest');
     els.landingView.classList.remove('hidden');
+    els.uploadView.classList.add('hidden');
     els.chatView.classList.add('hidden');
     closeSidebar();
     renderLandingLibrary();
@@ -478,13 +497,35 @@ function showLandingView() {
     window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
+function showUploadView() {
+    if (!state.user) {
+        showGuestLanding();
+        return;
+    }
+    state.view = 'upload';
+    stopQuoteCycle();
+    els.bootScreen.classList.add('hidden');
+    els.authView.classList.add('hidden');
+    document.body.classList.remove('auth-mode');
+    els.appShell.classList.remove('hidden', 'landing', 'guest');
+    els.appShell.classList.add('uploading');
+    els.landingView.classList.add('hidden');
+    els.uploadView.classList.remove('hidden');
+    els.chatView.classList.add('hidden');
+    closeSidebar();
+    updateUserLabels();
+    syncLanguageSelects();
+    renderUploadLibrary();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+}
+
 function showChatView() {
     if (!state.user) {
-        showAuth();
+        showGuestLanding();
         return;
     }
     if (!state.documents.length) {
-        showLandingView();
+        showUploadView();
         return;
     }
     if (!state.selected.size) {
@@ -493,8 +534,9 @@ function showChatView() {
 
     state.view = 'chat';
     stopQuoteCycle();
-    els.appShell.classList.remove('landing');
+    els.appShell.classList.remove('hidden', 'landing', 'guest', 'uploading');
     els.landingView.classList.add('hidden');
+    els.uploadView.classList.add('hidden');
     els.chatView.classList.remove('hidden');
     renderAll();
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -510,10 +552,14 @@ function scrollToUpload() {
 }
 
 function openWorkspaceOrUpload() {
+    if (!state.user) {
+        showAuth('login');
+        return;
+    }
     if (state.documents.length) {
         showChatView();
     } else {
-        scrollToUpload();
+        showUploadView();
     }
 }
 
@@ -565,9 +611,48 @@ function renderBackend() {
     els.backendBadge.title = state.backend.label || '';
 }
 
+function makeLibraryCard(doc) {
+    const card = document.createElement('article');
+    card.className = 'library-card';
+    card.tabIndex = 0;
+
+    const icon = document.createElement('div');
+    icon.className = 'pdf-icon';
+    icon.innerHTML = PDF_ICON_SVG;
+
+    const info = document.createElement('div');
+    info.className = 'library-card-info';
+
+    const title = document.createElement('div');
+    title.className = 'library-card-title';
+    title.textContent = doc.doc_name || 'Document';
+
+    const meta = document.createElement('div');
+    meta.className = 'library-card-meta';
+    meta.textContent = `${LANG_SHORT[doc.language] || 'EN'} · ${doc.pages || 0} pages · ${doc.chunks || 0} passages`;
+
+    info.append(title, meta);
+    card.append(icon, info);
+
+    const openCard = () => {
+        state.selected = new Set([doc.doc_id]);
+        showChatView();
+    };
+    card.addEventListener('click', openCard);
+    card.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            openCard();
+        }
+    });
+    return card;
+}
+
 function renderLandingLibrary() {
     const count = state.documents.length;
-    els.fileCount.textContent = `${count} document${count === 1 ? '' : 's'} ready`;
+    els.fileCount.textContent = state.user
+        ? `${count} document${count === 1 ? '' : 's'} ready`
+        : 'Sign in to get started';
 
     if (!count) {
         els.landingLibrary.classList.add('hidden');
@@ -583,46 +668,33 @@ function renderLandingLibrary() {
     for (const doc of state.documents) {
         pages += Number(doc.pages) || 0;
         chunks += Number(doc.chunks) || 0;
-
-        const card = document.createElement('article');
-        card.className = 'library-card';
-        card.tabIndex = 0;
-
-        const icon = document.createElement('div');
-        icon.className = 'pdf-icon';
-        icon.innerHTML = PDF_ICON_SVG;
-
-        const info = document.createElement('div');
-        info.className = 'library-card-info';
-
-        const title = document.createElement('div');
-        title.className = 'library-card-title';
-        title.textContent = doc.doc_name || 'Document';
-
-        const meta = document.createElement('div');
-        meta.className = 'library-card-meta';
-        meta.textContent = `${LANG_SHORT[doc.language] || 'EN'} · ${doc.pages || 0} pages · ${doc.chunks || 0} passages`;
-
-        info.append(title, meta);
-        card.append(icon, info);
-
-        const openCard = () => {
-            state.selected = new Set([doc.doc_id]);
-            showChatView();
-        };
-        card.addEventListener('click', openCard);
-        card.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                openCard();
-            }
-        });
-
-        els.landingFiles.append(card);
+        els.landingFiles.append(makeLibraryCard(doc));
     }
 
     els.libraryStats.textContent = `${count} document${count === 1 ? '' : 's'} · ${pages} pages · ${chunks} indexed passages`;
     els.libraryHint.textContent = 'Select documents in your workspace to search them.';
+}
+
+function renderUploadLibrary() {
+    if (!els.uploadLibrary) {
+        return;
+    }
+    const count = state.documents.length;
+    els.uploadLibrary.classList.toggle('hidden', !count);
+    els.uploadLibraryFiles.replaceChildren();
+    if (!count) {
+        els.uploadLibraryStats.textContent = '';
+        return;
+    }
+
+    let pages = 0;
+    let chunks = 0;
+    for (const doc of state.documents) {
+        pages += Number(doc.pages) || 0;
+        chunks += Number(doc.chunks) || 0;
+        els.uploadLibraryFiles.append(makeLibraryCard(doc));
+    }
+    els.uploadLibraryStats.textContent = `${count} document${count === 1 ? '' : 's'} · ${pages} pages · ${chunks} indexed passages`;
 }
 
 function renderDocuments() {
@@ -1074,6 +1146,7 @@ function renderAll() {
     renderDocuments();
     renderDocChips();
     renderLandingLibrary();
+    renderUploadLibrary();
     renderMessages();
 
     els.emptyState.classList.toggle('hidden', state.messages.length > 0);
@@ -1106,6 +1179,11 @@ async function loadState() {
 }
 
 async function uploadFiles(fileList) {
+    if (!state.user) {
+        toast('Sign in to upload and analyse documents.', 'warn');
+        showAuth('signup');
+        return;
+    }
     const files = Array.from(fileList || []).filter(
         (file) => file && (/\.pdf$/i.test(file.name) || file.type === 'application/pdf'),
     );
@@ -1118,7 +1196,6 @@ async function uploadFiles(fileList) {
         return;
     }
 
-    const fromLanding = state.view === 'landing';
     state.uploading = true;
     updateComposer();
     setStatus('Indexing…', true);
@@ -1159,21 +1236,24 @@ async function uploadFiles(fileList) {
         hideUploadProgress();
         els.fileInput.value = '';
         els.landingFileInput.value = '';
+        els.uploadViewInput.value = '';
         setStatus('Ready');
         await loadState().catch(() => {});
         renderAll();
 
-        if (fromLanding && uploadedAny) {
-            showChatView();
-        } else if (fromLanding) {
-            showLandingView();
+        if (uploadedAny && state.documents.length) {
+            state.messages = state.messages.filter((message) => !message.briefing);
+            if (state.view === 'chat') {
+                renderAll();
+                generateBriefing({ refresh: true, silent: true });
+            } else {
+                // From the upload page: open the workspace and its first briefing.
+                state.messages = [];
+                showChatView();
+            }
+        } else if (state.view === 'upload') {
+            showUploadView();
         }
-    }
-
-    if (uploadedAny && state.documents.length) {
-        state.messages = state.messages.filter((message) => !message.briefing);
-        renderAll();
-        generateBriefing({ refresh: true, silent: true });
     }
 }
 
@@ -1192,7 +1272,7 @@ async function removeDocument(doc) {
         renderAll();
 
         if (!state.documents.length) {
-            showLandingView();
+            showUploadView();
         }
     } catch (error) {
         toast(error.message || 'Could not remove the document.', 'error');
@@ -1399,11 +1479,40 @@ function bindEvents() {
     });
 
     els.landingFileInput.addEventListener('change', () => uploadFiles(els.landingFileInput.files));
+    els.uploadViewInput.addEventListener('change', () => uploadFiles(els.uploadViewInput.files));
     els.fileInput.addEventListener('change', () => uploadFiles(els.fileInput.files));
     els.topContinue.addEventListener('click', openWorkspaceOrUpload);
-    els.startResearchBtn.addEventListener('click', openWorkspaceOrUpload);
-    els.addDocumentsBtn.addEventListener('click', scrollToUpload);
+    els.startResearchBtn.addEventListener('click', () => {
+        if (state.user) {
+            openWorkspaceOrUpload();
+        } else {
+            showAuth('signup');
+        }
+    });
+    els.addDocumentsBtn.addEventListener('click', () => {
+        if (state.user) {
+            showUploadView();
+        } else {
+            showAuth('signup');
+        }
+    });
     els.viewLibraryBtn.addEventListener('click', showChatView);
+
+    if (els.guestSignInBtn) {
+        els.guestSignInBtn.addEventListener('click', () => showAuth('login'));
+    }
+    if (els.guestSignUpBtn) {
+        els.guestSignUpBtn.addEventListener('click', () => showAuth('signup'));
+    }
+    if (els.authBackBtn) {
+        els.authBackBtn.addEventListener('click', showGuestLanding);
+    }
+    els.landingUpload.addEventListener('click', (event) => {
+        if (!state.user) {
+            event.preventDefault();
+            showAuth('signup');
+        }
+    });
 
     els.askForm.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -1426,7 +1535,7 @@ function bindEvents() {
         }
     });
 
-    [els.uploadZone, els.landingUpload].forEach((zone) => {
+    [els.uploadZone, els.landingUpload, els.uploadViewZone].forEach((zone) => {
         zone.addEventListener('dragover', (event) => {
             event.preventDefault();
             zone.classList.add('dragover');
@@ -1495,7 +1604,7 @@ async function init() {
     state.booted = true;
 
     if (!session) {
-        showAuth();
+        showGuestLanding();
         return;
     }
 
@@ -1503,15 +1612,15 @@ async function init() {
     state.language = session.preferred_language || 'en';
     syncLanguageSelects();
     showApp();
+    showUploadView();
 
     try {
         await loadState();
         renderAll();
-        showLandingView();
     } catch (error) {
         setStatus('Offline');
         toast(error.message || 'Could not connect to Legal Decode.', 'error');
-        showLandingView();
+        showUploadView();
     }
 }
 
