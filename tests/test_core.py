@@ -247,6 +247,21 @@ class SessionTests(IsolatedTestCase):
             db.create_user(email, auth.hash_password("password456"))
 
 
+class AdminFlagTests(IsolatedTestCase):
+    def test_admin_flag_roundtrip(self):
+        email = unique_email("admin")
+        user = db.create_user(email, auth.hash_password("password123"), is_admin=True)
+        self.assertTrue(user["is_admin"])
+        self.assertTrue(auth.public_user(user)["is_admin"])
+
+        token = auth.create_session(user["id"])
+        resolved = auth.resolve_session(token)
+        self.assertTrue(auth.public_user(resolved)["is_admin"])
+
+        plain = make_user()
+        self.assertFalse(auth.public_user(plain)["is_admin"])
+
+
 class LanguageTests(IsolatedTestCase):
     def test_detection(self):
         self.assertEqual(language.detect_language("This Agreement is governed by law."), "en")

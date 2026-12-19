@@ -271,7 +271,13 @@ async def update_me(request: Request) -> JSONResponse:
     user = _user_of(request)
     await run_in_threadpool(db.set_preferred_language, user["id"], language)
     return JSONResponse(
-        {"user": {"email": user["email"], "preferred_language": language}}
+        {
+            "user": {
+                "email": user["email"],
+                "preferred_language": language,
+                "is_admin": bool(user.get("is_admin", False)),
+            }
+        }
     )
 
 

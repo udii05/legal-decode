@@ -295,14 +295,15 @@ function syncLanguageSelects() {
 
 function updateUserLabels() {
     const email = state.user ? state.user.email : '';
+    const label = state.user && state.user.is_admin ? `${email} · Admin` : email;
     if (els.landingEmail) {
-        els.landingEmail.textContent = email;
+        els.landingEmail.textContent = label;
     }
     if (els.uploadEmail) {
-        els.uploadEmail.textContent = email;
+        els.uploadEmail.textContent = label;
     }
     if (els.sidebarEmail) {
-        els.sidebarEmail.textContent = email;
+        els.sidebarEmail.textContent = label;
     }
 }
 

@@ -137,6 +137,7 @@ def resolve_session(token: str | None) -> dict[str, Any] | None:
         "email": row["email"],
         "preferred_language": row["preferred_language"],
         "created_at": row["created_at"],
+        "is_admin": bool(row.get("is_admin", False)),
     }
 
 
@@ -171,6 +172,7 @@ def public_user(user: dict[str, Any]) -> dict[str, Any]:
     return {
         "email": user["email"],
         "preferred_language": normalize_language(user.get("preferred_language")),
+        "is_admin": bool(user.get("is_admin", False)),
     }
 
 

@@ -62,6 +62,7 @@ def _public_auth_user(user: dict[str, Any]) -> dict[str, Any]:
         "password_hash": user.get("password_hash"),
         "preferred_language": user.get("preferred_language", "en"),
         "created_at": user.get("created_at"),
+        "is_admin": bool(user.get("is_admin", False)),
     }
 
 
@@ -69,7 +70,10 @@ def _public_auth_user(user: dict[str, Any]) -> dict[str, Any]:
 # Users
 # ---------------------------------------------------------------------------
 def create_user(
-    email: str, password_hash: str, preferred_language: str = "en"
+    email: str,
+    password_hash: str,
+    preferred_language: str = "en",
+    is_admin: bool = False,
 ) -> dict[str, Any]:
     user_id = uuid.uuid4().hex
     created_at = utc_now()
@@ -79,6 +83,7 @@ def create_user(
         "password_hash": password_hash,
         "preferred_language": preferred_language,
         "created_at": created_at,
+        "is_admin": bool(is_admin),
     }
     with _auth_lock:
         auth = _load_auth()
@@ -162,6 +167,7 @@ def get_session(token_hash: str) -> dict[str, Any] | None:
         "password_hash": user.get("password_hash"),
         "preferred_language": user.get("preferred_language", "en"),
         "created_at": user.get("created_at"),
+        "is_admin": bool(user.get("is_admin", False)),
     }
 
 
